@@ -17,16 +17,19 @@ edition_name = "Windows 11 Pro"
 arch = "ARM64"
 
 [components]
-SM8550Kit       = { repo = "rponeawa/SM8550Kit",       branch = "main", role = "soc-kit" }
-UEFI-sheng      = { repo = "rponeawa/UEFI-sheng",      branch = "main", role = "uefi-acpi" }
-Adreno740       = { repo = "rponeawa/Adreno740",       branch = "main", role = "gpu-display-wddm" }
-SM8550Perf      = { repo = "rponeawa/SM8550Perf",      branch = "main", role = "cpu-dvfs-thermal" }
-NovatekTouch    = { repo = "rponeawa/NovatekTouch",    branch = "main", role = "touch-pen" }
-NanosicKeyboard = { repo = "rponeawa/NanosicKeyboard", branch = "main", role = "keyboard-touchpad" }
-QcomWcn7850     = { repo = "rponeawa/QcomWcn7850",     branch = "main", role = "wifi-bt" }
-QcomAudio       = { repo = "rponeawa/QcomAudio",       branch = "main", role = "audio" }
-QcomPower       = { repo = "rponeawa/QcomPower",       branch = "main", role = "power-battery-keys" }
-QcomSensors     = { repo = "rponeawa/QcomSensors",     branch = "main", role = "sensors-fingerprint" }
-QcomCamera      = { repo = "rponeawa/QcomCamera",      branch = "main", role = "camera" }
-QcomIris        = { repo = "rponeawa/QcomIris",        branch = "main", role = "video-codec-iris" }
-QcomUsb         = { repo = "rponeawa/QcomUsb",         branch = "main", role = "usb-dp" }
+SM8550Kit            = { repo = "rponeawa/SM8550Kit",            branch = "main", role = "soc-kit" }
+UEFI-sheng           = { repo = "rponeawa/UEFI-sheng",           branch = "main", role = "uefi-acpi" }
+Adreno740-KMD        = { repo = "rponeawa/Adreno740-KMD",        branch = "main", role = "gpu-display-wddm-kmd",   submodule = "drivers/adreno740/kmd" }
+Adreno740-UMD-Mesa   = { repo = "rponeawa/Adreno740-UMD-Mesa",   branch = "main", role = "gpu-vulkan-opengl-umd",  submodule = "drivers/adreno740/umd/mesa_overlay" }
+Adreno740-D3D11-DXVK = { repo = "rponeawa/Adreno740-D3D11-DXVK", branch = "main", role = "gpu-d3d11-dxvk-bridge",  submodule = "drivers/adreno740/umd/d3d11" }
+Adreno740-D3D12-VKD3D= { repo = "rponeawa/Adreno740-D3D12-VKD3D",branch = "main", role = "gpu-d3d12-vkd3d-bridge", submodule = "drivers/adreno740/umd/d3d12" }
+SM8550Perf           = { repo = "rponeawa/SM8550Perf",           branch = "main", role = "cpu-dvfs-thermal" }
+NovatekTouch         = { repo = "rponeawa/NovatekTouch",         branch = "main", role = "touch-pen" }
+NanosicKeyboard      = { repo = "rponeawa/NanosicKeyboard",      branch = "main", role = "keyboard-touchpad" }
+QcomWcn7850          = { repo = "rponeawa/QcomWcn7850",          branch = "main", role = "wifi-bt" }
+QcomAudio            = { repo = "rponeawa/QcomAudio",            branch = "main", role = "audio" }
+QcomPower            = { repo = "rponeawa/QcomPower",            branch = "main", role = "power-battery-keys" }
+QcomSensors          = { repo = "rponeawa/QcomSensors",          branch = "main", role = "sensors-fingerprint" }
+QcomCamera           = { repo = "rponeawa/QcomCamera",           branch = "main", role = "camera" }
+QcomIris             = { repo = "rponeawa/QcomIris",             branch = "main", role = "video-codec-iris" }
+QcomUsb              = { repo = "rponeawa/QcomUsb",              branch = "main", role = "usb-dp" }
