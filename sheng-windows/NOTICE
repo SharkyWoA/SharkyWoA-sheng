@@ -1,0 +1,13 @@
+NOTICE
+
+本仓库的文档与脚本基于以下上游工程的实测经验整理：
+  - SharkyWoA/SharkyWoA-sheng   (AGPL-3.0)
+  - SharkyWoA/UEFI-sheng        (AGPL-3.0，MemoryMapLib.c 为 BSD-3-Clause)
+  - SharkyWoA/Adreno740-* 系列驱动
+
+patches/ 下的 diff 属于对上述 AGPL 工程的修改，按 AGPL-3.0 分发。
+scripts/gen_gpt.py 改编自上游 installer/gen_dual_gpt.py（AGPL-3.0）。
+
+上游分发声明：请勿将上游发布文件转载至酷安，请勿使用任何中国的网盘分发。
+
+本仓库不包含任何 Microsoft 文件（Windows ISO / WIM / 驱动包）与上游二进制镜像。

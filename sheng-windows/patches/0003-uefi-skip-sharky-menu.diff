@@ -1,0 +1,18 @@
+--- a/Include/ShengAutoBoot.c
++++ b/Include/ShengAutoBoot.c
+@@
+   /* In automated WinPE-only staging (no Windows 11 installed yet), clear screen & boot WinPE immediately */
+   if (!HasWin11 && HasWinPe) {
+     ShengClearScreenToBlack (Gop);
+     return 1;
+   }
+ 
++  /* Windows-only build: the HyperOS card is removed. Skip the interactive
++   * menu entirely and let the caller load Windows directly. The Android /
++   * Windows choice is handled one level up by kShimC's boot menu. */
++  ShengClearScreenToBlack (Gop);
++  return 0;
++
+   if (gST != NULL && gST->ConOut != NULL) {
+     gST->ConOut->EnableCursor (gST->ConOut, FALSE);
+   }

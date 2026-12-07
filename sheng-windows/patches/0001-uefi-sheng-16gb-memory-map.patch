@@ -1,0 +1,109 @@
+diff --git a/Library/MemoryMapLib/MemoryMapLib.c b/Library/MemoryMapLib/MemoryMapLib.c
+--- a/Library/MemoryMapLib/MemoryMapLib.c
++++ b/Library/MemoryMapLib/MemoryMapLib.c
+@@ -59,8 +59,8 @@
+   // 0x80000000..0x100000000, which the SMEM RAM partition table lists as SDRAM. UEFI accepted these on hardware.
+   {"DRAM gap 0xC7CC0000", 0xC7CC0000, 0x05040000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   {"DRAM gap 0xCCF80000", 0xCCF80000, 0x07D80000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++#if defined (SHENG_12GB_MEMORY_MAP) || defined (SHENG_16GB_MEMORY_MAP)
++  // Keep this range reserved in the boot-tested 12 GiB and 16 GiB layouts.
+-#ifdef SHENG_12GB_MEMORY_MAP
+-  // Keep this range reserved in the boot-tested 12 GiB layout.
+   {"DRAM gap 0xE7CB0000", 0xE7CB0000, 0x0BB50000, HobOnlyNoCacheSetting, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+ #else
+   {"DRAM gap 0xE7CB0000", 0xE7CB0000, 0x0BB50000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+@@ -73,6 +73,11 @@
+   // Stop the lower bank before the hole at 0x8B9D00000 and use the 12 GiB upper bank boundary.
+   {"DRAM bank 1 low", 0x880000000, 0x39D00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   {"DRAM bank 1 high", 0x8C0000000, 0x240000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++#elif defined (SHENG_16GB_MEMORY_MAP)
++  // 16 GiB SKU: keep the boot-tested 12 GiB lower-bank carveout and extend the upper
++  // bank from 0xB00000000 to 0xC00000000 (13 GiB, ~14.9 GiB usable RAM).
++  {"DRAM bank 1 low", 0x880000000, 0x39D00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"DRAM bank 1 high", 0x8C0000000, 0x340000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+ #else
+   {"DRAM bank 1 low", 0x880000000, 0x3B300000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   // Full five-GiB extent for static 8 GiB fallback (0x8C0000000..0xA00000000); dynamic FDT path
+diff --git a/scripts/build_local.sh b/scripts/build_local.sh
+--- a/scripts/build_local.sh
++++ b/scripts/build_local.sh
+@@ -1,9 +1,10 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+ # Local build of BOTH daily (UEFI-sheng.img) and test (UEFI-sheng-test.img) inside persistent winuefi-builder container
++case "${SHENG_12GB_MEMORY_MAP:-0}:${SHENG_16GB_MEMORY_MAP:-0}" in
++  0:0|1:0|0:1) ;;
++  1:1) echo "SHENG_12GB_MEMORY_MAP and SHENG_16GB_MEMORY_MAP are mutually exclusive" >&2; exit 2 ;;
++  *) echo "SHENG_12GB_MEMORY_MAP and SHENG_16GB_MEMORY_MAP must be 0 or 1" >&2; exit 2 ;;
+-case "${SHENG_12GB_MEMORY_MAP:-0}" in
+-  0|1) ;;
+-  *) echo "SHENG_12GB_MEMORY_MAP must be 0 or 1" >&2; exit 2 ;;
+ esac
+ cd /work
+ iasl -p /winuefi/AcpiTables/SSDT_Sheng /winuefi/AcpiTables/SSDT_Sheng.asl
+@@ -18,9 +19,12 @@
+ exec(compile(code, "ci_patch", "exec"), {"re": re})
+ PY
+ 
++memory_map="/work/Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c"
+ if [[ "${SHENG_12GB_MEMORY_MAP:-0}" == 1 ]]; then
+-  memory_map="/work/Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c"
+   { printf '#define SHENG_12GB_MEMORY_MAP 1\n'; cat "$memory_map"; } > "${memory_map}.tmp"
++  mv "${memory_map}.tmp" "$memory_map"
++elif [[ "${SHENG_16GB_MEMORY_MAP:-0}" == 1 ]]; then
++  { printf '#define SHENG_16GB_MEMORY_MAP 1\n'; cat "$memory_map"; } > "${memory_map}.tmp"
+   mv "${memory_map}.tmp" "$memory_map"
+ fi
+ 
+@@ -74,5 +78,8 @@
+ cp /winuefi/Drivers/ShengBootGuardDxe/ShengBootGuardDxe.c "$BG_C"
+ mv "${PBM_C}.daily" "$PBM_C"
+ 
++if [[ "${SHENG_16GB_MEMORY_MAP:-0}" == 1 ]]; then
++  cp /winuefi/out_local/UEFI-sheng.img /winuefi/out_local/UEFI-sheng-16gb.img
++fi
+ ls -lh /winuefi/out_local/UEFI-sheng.img /winuefi/out_local/UEFI-sheng-test.img
+ echo "LOCAL_UEFI_BOTH_OK"
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -453,6 +453,16 @@
+           cp "$FD_12GB" out_uefi/SILICIUM_UEFI_12GB.fd
+           pack_img "$FD_12GB" "UEFI-sheng-12gb.img"
+           mv "${MML_C}.8gb.bak" "$MML_C"
++
++          # Incremental daily rebuild with SHENG_16GB_MEMORY_MAP (16 GiB RAM static fallback)
++          cp "$MML_C" "${MML_C}.16gb.bak"
++          { echo "#define SHENG_16GB_MEMORY_MAP 1"; cat "${MML_C}.16gb.bak"; } > "$MML_C"
++          (cd uefi-src && export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu- && python3 ./build_uefi.py -d sheng -r DEBUG)
++          FD_16GB=$(find uefi-src/Build/shengPkg -name "*.fd" | head -n 1)
++          echo "Built Daily 16GB FD=$FD_16GB"
++          cp "$FD_16GB" out_uefi/SILICIUM_UEFI_16GB.fd
++          pack_img "$FD_16GB" "UEFI-sheng-16gb.img"
++          mv "${MML_C}.16gb.bak" "$MML_C"
+ 
+           # Incremental rebuild with SHENG_FASTBOOT_TEST_BUILD (single-arm 900s EBS watchdog + immediate fastboot fallback)
+           BG_H1="uefi-src/Platforms/Xiaomi/shengPkg/Include/ShengBootGuard.h"
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -29,6 +29,19 @@
+ ```
+ 
+ The resulting images in `out_local/` are intended for the 12 GiB model. Builds without this option use the standard 8 GiB fallback.
++
++## 16 GiB memory map
++
++The 16 GiB variant reuses the boot-tested 12 GiB lower-bank carveouts (including the reserved
++`0xE7CB0000..0xF3800000` gap) and extends the upper DRAM bank from `0xB00000000` to
++`0xC00000000` (13 GiB, ~14.9 GiB usable RAM). Build it with:
++
++```bash
++docker exec -e SHENG_16GB_MEMORY_MAP=1 winuefi-builder bash /winuefi/scripts/build_local.sh
++```
++
++The daily build is copied to `out_local/UEFI-sheng-16gb.img`. This map has not been validated on
++16 GiB hardware yet; `SHENG_12GB_MEMORY_MAP` and `SHENG_16GB_MEMORY_MAP` are mutually exclusive.
+ 
+ ## License
+ 

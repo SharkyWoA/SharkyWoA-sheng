@@ -1,0 +1,71 @@
+diff --git a/installer/install.sh b/installer/install.sh
+--- a/installer/install.sh
++++ b/installer/install.sh
+@@ -30,7 +30,7 @@
+   --action install|update-drivers
+                             Action: fresh install or update all drivers only (default: interactive prompt)
+   --update-drivers          Shorthand for --action update-drivers
++  --ram 8|12|16             Tablet RAM variant: 8GB, 12GB or 16GB (selects UEFI memory map, default: interactive prompt)
+-  --ram 8|12                Tablet RAM variant: 8GB or 12GB (selects UEFI memory map, default: interactive prompt)
+   --mode dual|single        Layout mode (default: interactive prompt)
+   --win-gb <GB>             Windows partition size in GB for dual-boot fresh install (default: 64)
+   --repartition yes|no      Resize userdata in dual-boot fresh install (default: yes)
+@@ -38,7 +38,7 @@
+   --pass <password>         Windows password (empty allowed for auto-logon)
+   --iso <path/to/26h2.iso>  Path to Windows 11 26H2 ARM64 ISO
+   --index <N>               WIM edition index for fresh install (default: 3 = Windows 11 Pro)
++  --uefi <path/to/uefi.img> Override UEFI image (default: dist/UEFI-sheng.img, -12gb.img or -16gb.img)
+-  --uefi <path/to/uefi.img> Override UEFI image (default: dist/UEFI-sheng.img or dist/UEFI-sheng-12gb.img)
+   --non-interactive         Do not prompt (use CLI flags / defaults)
+   --dry-run                 Generate payload only, do not touch tablet
+ EOF
+@@ -103,10 +103,12 @@
+     echo "Select tablet RAM variant / 请选择平板内存版本 (UEFI Memory Map):"
+     echo "  1) 8GB RAM  (UEFI-sheng.img)"
+     echo "  2) 12GB RAM (UEFI-sheng-12gb.img)"
++    echo "  3) 16GB RAM (UEFI-sheng-16gb.img)"
++    read -rp "Enter choice [1/2/3] (default 1): " ram_choice
+-    read -rp "Enter choice [1/2] (default 1): " ram_choice
+     case "${ram_choice:-1}" in
+       1) RAM_GB="8" ;;
+       2) RAM_GB="12" ;;
++      3) RAM_GB="16" ;;
+       *) echo "[ERROR] Invalid choice"; exit 1 ;;
+     esac
+   fi
+@@ -168,16 +170,16 @@
+   exit 1
+ fi
+ RAM_GB="${RAM_GB:-8}"
++if [[ "$RAM_GB" != "8" && "$RAM_GB" != "12" && "$RAM_GB" != "16" ]]; then
++  echo "[ERROR] Invalid --ram '$RAM_GB' (expected '8', '12' or '16')."
+-if [[ "$RAM_GB" != "8" && "$RAM_GB" != "12" ]]; then
+-  echo "[ERROR] Invalid --ram '$RAM_GB' (expected '8' or '12')."
+   exit 1
+ fi
+ if [[ -z "$UEFI_IMG" ]]; then
++  case "$RAM_GB" in
++    12) UEFI_IMG="$REPO_ROOT/dist/UEFI-sheng-12gb.img" ;;
++    16) UEFI_IMG="$REPO_ROOT/dist/UEFI-sheng-16gb.img" ;;
++    *)  UEFI_IMG="$REPO_ROOT/dist/UEFI-sheng.img" ;;
++  esac
+-  if [[ "$RAM_GB" == "12" ]]; then
+-    UEFI_IMG="$REPO_ROOT/dist/UEFI-sheng-12gb.img"
+-  else
+-    UEFI_IMG="$REPO_ROOT/dist/UEFI-sheng.img"
+-  fi
+ fi
+ MODE="${MODE:-dual}"
+ if [[ "$ACTION" == "update-drivers" ]]; then
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -5,7 +5,7 @@
+ > **Only prerequisite:** bring your own **Windows 11 26H2 ARM64 ISO**.
+ 
+ > [!NOTE]
++> **RAM Variants / 内存版本支持：** 安装脚本内置 **8GB RAM**（`dist/UEFI-sheng.img`）、**12GB RAM**（`dist/UEFI-sheng-12gb.img`）与 **16GB RAM**（`dist/UEFI-sheng-16gb.img`）三套 UEFI 内存映射表，可在启动安装脚本时交互选择（或通过 `--ram 8` / `--ram 12` / `--ram 16` 指定）。16GB 映射尚未在真机验证，装前请先 `fastboot boot` 确认。
+-> **RAM Variants / 内存版本支持：** 安装脚本内置 **8GB RAM**（`dist/UEFI-sheng.img`）与 **12GB RAM**（`dist/UEFI-sheng-12gb.img`）两套 UEFI 内存映射表，可在启动安装脚本时交互选择（或通过 `--ram 8` / `--ram 12` 指定）。16GB 机型暂未适配。
+ 
+ > [!CAUTION]
+ > **分发声明：请勿将本项目及其发布文件发布或转载至酷安，严禁使用任何中国的网盘进行分发。**
