@@ -6,6 +6,7 @@ Windows 11 ARM64 drivers for Xiaomi Pad 6S Pro (sheng, SM8550).
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parent
 KIT = (ROOT / "kit" / "SM8550Kit") if (ROOT / "kit" / "SM8550Kit" / "tools" / "win_arm64_build.py").exists() else (WORKSPACE / "SM8550Kit")
 DIST = ROOT / "dist" / "drivers"
+NANOSIC_BACKLIGHT_PATCH = ROOT / "drivers" / "NanosicKeyboard-backlight.patch"
 
 DRIVERS = [
     ("SM8550Perf",      ["src/SM8550Perf.c"], []),
@@ -29,6 +31,33 @@ COMPANION_SYS = {
     ],
 }
 
+def build_module(name, srcs, imports, drv_dir, out_dir):
+    for comp_name, comp_srcs, comp_imports in COMPANION_SYS.get(name, []):
+        ccmd = [
+            sys.executable, str(KIT / "tools" / "win_arm64_build.py"),
+            "--name", comp_name,
+            "--include", str(drv_dir / "src"),
+            "--out-dir", str(out_dir),
+        ]
+        for s in comp_srcs:
+            ccmd += ["--src", str(drv_dir / s)]
+        for imp in comp_imports:
+            ccmd += ["--import-lib", imp]
+        subprocess.check_call(ccmd)
+    cmd = [
+        sys.executable, str(KIT / "tools" / "win_arm64_build.py"),
+        "--name", name,
+        "--include", str(drv_dir / "src"),
+        "--inf", str(drv_dir / f"{name}.inf"),
+        "--out-dir", str(out_dir),
+    ]
+    for s in srcs:
+        cmd += ["--src", str(drv_dir / s)]
+    for imp in imports:
+        cmd += ["--import-lib", imp]
+    subprocess.check_call(cmd)
+
+
 def main() -> int:
     manifest = tomllib.loads((ROOT / "components.toml").read_text())
     print(f"Building modular drivers for {manifest['board']['model']} ({manifest['board']['soc']})")
@@ -39,30 +68,16 @@ def main() -> int:
         out_dir = drv_dir / "out"
         if out_dir.exists():
             shutil.rmtree(out_dir)
-        for comp_name, comp_srcs, comp_imports in COMPANION_SYS.get(name, []):
-            ccmd = [
-                sys.executable, str(KIT / "tools" / "win_arm64_build.py"),
-                "--name", comp_name,
-                "--include", str(drv_dir / "src"),
-                "--out-dir", str(out_dir),
-            ]
-            for s in comp_srcs:
-                ccmd += ["--src", str(drv_dir / s)]
-            for imp in comp_imports:
-                ccmd += ["--import-lib", imp]
-            subprocess.check_call(ccmd)
-        cmd = [
-            sys.executable, str(KIT / "tools" / "win_arm64_build.py"),
-            "--name", name,
-            "--include", str(drv_dir / "src"),
-            "--inf", str(drv_dir / f"{name}.inf"),
-            "--out-dir", str(out_dir),
-        ]
-        for s in srcs:
-            cmd += ["--src", str(drv_dir / s)]
-        for imp in imports:
-            cmd += ["--import-lib", imp]
-        subprocess.check_call(cmd)
+        if name == "NanosicKeyboard":
+            # Build both drivers from the same patched copy of the pinned source.
+            with tempfile.TemporaryDirectory(prefix="sheng-nanosic-") as staging:
+                staged_driver = Path(staging)
+                shutil.copytree(drv_dir / "src", staged_driver / "src")
+                shutil.copy2(drv_dir / f"{name}.inf", staged_driver)
+                subprocess.check_call(["git", "apply", str(NANOSIC_BACKLIGHT_PATCH)], cwd=staged_driver)
+                build_module(name, srcs, imports, staged_driver, out_dir)
+        else:
+            build_module(name, srcs, imports, drv_dir, out_dir)
         target = DIST / name
         if target.exists():
             shutil.rmtree(target)
