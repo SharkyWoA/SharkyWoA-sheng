@@ -1,0 +1,66 @@
+diff --git a/src/NanosicKeyboard.c b/src/NanosicKeyboard.c
+index b1f0de4..5b84481 100644
+--- a/src/NanosicKeyboard.c
++++ b/src/NanosicKeyboard.c
+@@ -59,6 +59,7 @@ static const uint8_t kGuidLowPowerEpoch[16] = {
+ #define REPORT_ID_PTP_SELECTIVE 0x1CU
+ #define REPORT_ID_PTP_THQA      0x1DU
+ #define REPORT_ID_PTP_MODE      0x1EU
++#define REPORT_ID_BACKLIGHT     0x1FU
+ #define REPORT_ID_VENDOR_PKT    0x22U
+ 
+ #define PTP_INPUT_MODE_MOUSE    0x00U
+@@ -258,6 +259,17 @@ static const uint8_t g_NanosicReportDesc[] = {
+     0x05, 0x0C, 0x0A, 0x38, 0x02, /* AC Pan (Horizontal Wheel) */
+     0x81, 0x06,        /*     Input (Data,Var,Rel) */
+     0xC0,
++    0xC0,
++
++    /* Collection 6: Keyboard backlight. Keep it separate from the exclusive touchpad. */
++    0x06, 0x56, 0xFF,  /* Usage Page (vendor-defined 0xFF56) */
++    0x09, 0x01,        /* Usage (Keyboard Backlight) */
++    0xA1, 0x01,        /* Collection (Application) */
++    0x85, REPORT_ID_BACKLIGHT,
++    0x09, 0x02,        /*   Usage (Requested Brightness Percentage) */
++    0x15, 0x00, 0x25, 0x64,
++    0x75, 0x08, 0x95, 0x01,
++    0xB1, 0x02,        /*   Feature (Data,Var,Abs) */
+     0xC0
+ };
+ 
+@@ -1308,7 +1320,9 @@ static NTSTATUS NanosicInternalIoctl(PDEVICE_OBJECT Dev, PIRP Irp) {
+         } else if (packet->reportId == REPORT_ID_PTP_SELECTIVE) {
+             __atomic_store_n(&ext->selective_reporting, (uint8_t)(packet->reportBuffer[1] & 0x03U), __ATOMIC_RELEASE);
+             st = STATUS_SUCCESS; info = 2;
+-        } else if (packet->reportId == REPORT_ID_TOUCHPAD) {
++        } else if (packet->reportId == REPORT_ID_BACKLIGHT && packet->reportBuffer[1] > 100U) {
++            st = STATUS_INVALID_PARAMETER;
++        } else if (packet->reportId == REPORT_ID_BACKLIGHT || packet->reportId == REPORT_ID_TOUCHPAD) {
+             if (__atomic_load_n(&ext->started, __ATOMIC_ACQUIRE) && ExAcquireRundownProtection(&ext->work_rundown)) {
+                 __atomic_store_n(&ext->backlight_level, packet->reportBuffer[1], __ATOMIC_RELAXED);
+                 __atomic_fetch_or(&ext->work_events, NANOSIC_EVENT_BACKLIGHT, __ATOMIC_RELEASE);
+@@ -1323,6 +1337,11 @@ static NTSTATUS NanosicInternalIoctl(PDEVICE_OBJECT Dev, PIRP Irp) {
+         HID_XFER_PACKET *packet = (HID_XFER_PACKET *)Irp->UserBuffer;
+         if (!packet->reportBuffer) {
+             st = STATUS_BUFFER_TOO_SMALL;
++        } else if (packet->reportId == REPORT_ID_BACKLIGHT && packet->reportBufferLen >= 2U) {
++            packet->reportBuffer[0] = REPORT_ID_BACKLIGHT;
++            packet->reportBuffer[1] = __atomic_load_n(&ext->backlight_level, __ATOMIC_RELAXED);
++            if (packet->reportBuffer[1] > 100U) packet->reportBuffer[1] = 100U;
++            st = STATUS_SUCCESS; info = 2;
+         } else if ((packet->reportId == REPORT_ID_PTP_CAPS || packet->reportId == REPORT_ID_TOUCHPAD) &&
+                    packet->reportBufferLen >= 2U) {
+             packet->reportBuffer[0] = packet->reportId;
+diff --git a/NanosicKeyboard.inf b/NanosicKeyboard.inf
+index 2271756..f8c282e 100644
+--- a/NanosicKeyboard.inf
++++ b/NanosicKeyboard.inf
+@@ -3,7 +3,7 @@ Signature   = "$WINDOWS NT$"
+ Class       = HIDClass
+ ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+ Provider    = %ManufacturerName%
+-DriverVer   = 12/06/2026,2.5.4.0
++DriverVer   = 12/08/2026,2.5.4.1
+ CatalogFile = NanosicKeyboard.cat
+ PnpLockdown = 1
+ 
