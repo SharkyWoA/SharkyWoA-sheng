@@ -1,0 +1,184 @@
+diff --git a/NanosicKeyboard.inf b/NanosicKeyboard.inf
+--- a/NanosicKeyboard.inf
++++ b/NanosicKeyboard.inf
+@@ -3,7 +3,7 @@
+ Class       = HIDClass
+ ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+ Provider    = %ManufacturerName%
+-DriverVer   = 12/08/2026,2.6.3.0
++DriverVer   = 12/08/2026,2.6.3.1
+ CatalogFile = NanosicKeyboard.cat
+ PnpLockdown = 1
+ 
+diff --git a/src/NanosicBridge.h b/src/NanosicBridge.h
+--- a/src/NanosicBridge.h
++++ b/src/NanosicBridge.h
+@@ -18,6 +18,7 @@
+  *   - Thin HIDClass minidriver exposing Keyboard (0x05), Consumer (0x06),
+  *     Precision Touchpad (0x19), Mouse (0x1A), and PTP/Backlight Features.
+  */
++#include <stddef.h>
+ #include "win_hid_irq.h"
+ 
+ /* Extra WDM Bus / PnP constants & declarations (matching ARM64 wdm.h ABI) */
+@@ -137,7 +138,8 @@
+ /* CTL_CODE(FILE_DEVICE_UNKNOWN=0x22, 0x800, METHOD_BUFFERED=0, FILE_ANY_ACCESS=0) */
+ #define IOCTL_NANOSIC_BIND_CHILD         0x00222000U
+ #define NANOSIC_BRIDGE_MAGIC             0x4E534252U /* 'NSBR' */
+-#define NANOSIC_BRIDGE_VERSION           1U
++#define NANOSIC_BRIDGE_VERSION_V1        1U
++#define NANOSIC_BRIDGE_VERSION           2U
+ 
+ #define NANOSIC_VENDOR_ID                0x15D9U
+ #define NANOSIC_PRODUCT_ID               0x00A3U
+@@ -150,6 +152,7 @@
+ #define REPORT_ID_PTP_SELECTIVE          0x1CU
+ #define REPORT_ID_PTP_THQA               0x1DU
+ #define REPORT_ID_PTP_MODE               0x1EU
++#define REPORT_ID_BACKLIGHT              0x1FU
+ #define PTP_INPUT_MODE_MOUSE             0x00U
+ #define PTP_INPUT_MODE_PTP               0x03U
+ 
+@@ -166,4 +169,7 @@
+     NTSTATUS (*set_selective)(PVOID ctx, uint8_t flags);
+     uint8_t  (*get_selective)(PVOID ctx);
+     NTSTATUS (*set_backlight)(PVOID ctx, uint8_t level);
++    NTSTATUS (*get_backlight)(PVOID ctx, uint8_t *level);
+ } NANOSIC_HID_BRIDGE, *PNANOSIC_HID_BRIDGE;
++
++#define NANOSIC_BRIDGE_V1_SIZE           offsetof(NANOSIC_HID_BRIDGE, get_backlight)
+diff --git a/src/NanosicKeyboard.c b/src/NanosicKeyboard.c
+--- a/src/NanosicKeyboard.c
++++ b/src/NanosicKeyboard.c
+@@ -1540,6 +1540,15 @@
+     return STATUS_SUCCESS;
+ }
+ 
++static NTSTATUS nanosic_bridge_get_backlight(PVOID ctx, uint8_t *level) {
++    NANOSIC_EXT *ext = (NANOSIC_EXT *)ctx;
++    if (!ext || !__atomic_load_n(&ext->started, __ATOMIC_ACQUIRE))
++        return STATUS_DEVICE_NOT_READY;
++    uint8_t requested = __atomic_load_n(&ext->backlight_level, __ATOMIC_RELAXED);
++    *level = requested > WN8030_BACKLIGHT_MAX ? WN8030_BACKLIGHT_MAX : requested;
++    return STATUS_SUCCESS;
++}
++
+ static NTSTATUS NanosicInternalIoctl(PDEVICE_OBJECT Dev, PIRP Irp) {
+     if (!is_pdo(Dev)) {
+         NANOSIC_EXT *ext = get_ext(Dev);
+@@ -1556,7 +1565,7 @@
+ 
+     if (code == IOCTL_NANOSIC_BIND_CHILD && pext->pdo_kind == NANOSIC_PDO_KIND_HID) {
+         PVOID buf = Irp->AssociatedIrp.SystemBuffer ? Irp->AssociatedIrp.SystemBuffer : Irp->UserBuffer;
+-        if (!buf || out_len < sizeof(NANOSIC_HID_BRIDGE)) {
++        if (!buf || out_len < NANOSIC_BRIDGE_V1_SIZE) {
+             st = STATUS_BUFFER_TOO_SMALL;
+         } else if (!pext->present || !pext->parent ||
+                    !__atomic_load_n(&pext->parent->started, __ATOMIC_ACQUIRE)) {
+@@ -1564,7 +1573,9 @@
+         } else {
+             NANOSIC_HID_BRIDGE *b = (NANOSIC_HID_BRIDGE *)buf;
+             b->magic = NANOSIC_BRIDGE_MAGIC;
+-            b->version = NANOSIC_BRIDGE_VERSION;
++            /* The original child can still bind while PnP updates both drivers. */
++            BOOLEAN has_v2_buffer = out_len >= sizeof(*b);
++            b->version = has_v2_buffer ? NANOSIC_BRIDGE_VERSION : NANOSIC_BRIDGE_VERSION_V1;
+             b->parent_ctx = pext->parent;
+             b->pdo_gen = pext->pdo_gen;
+             b->attach_slot = nanosic_bridge_attach_slot;
+@@ -1575,8 +1586,9 @@
+             b->set_selective = nanosic_bridge_set_selective;
+             b->get_selective = nanosic_bridge_get_selective;
+             b->set_backlight = nanosic_bridge_set_backlight;
++            if (has_v2_buffer) b->get_backlight = nanosic_bridge_get_backlight;
+             st = STATUS_SUCCESS;
+-            info = sizeof(NANOSIC_HID_BRIDGE);
++            info = has_v2_buffer ? sizeof(*b) : NANOSIC_BRIDGE_V1_SIZE;
+         }
+     }
+ 
+diff --git a/src/NanosicKeyboardHid.c b/src/NanosicKeyboardHid.c
+--- a/src/NanosicKeyboardHid.c
++++ b/src/NanosicKeyboardHid.c
+@@ -45,12 +45,13 @@
+     0x55, 0x00, 0x65, 0x00, \
+     0xC0
+ 
+-/* Combined HID Report Descriptor (byte-for-byte identical to v2.5.4.0):
++/* Combined HID Report Descriptor:
+  *   1. Keyboard (0x05)
+  *   2. Consumer Control (0x06)
+  *   3. Windows 11 WHLK Precision Touchpad (0x19 input + 0x1B/0x1C/0x1D features)
+  *   4. Precision Touchpad Configuration TLC (0x1E Input Mode feature)
+  *   5. Standard Relative HID Mouse Fallback (0x1A input, 2-finger scroll + click)
++ *   6. Keyboard Backlight (0x1F feature)
+  */
+ static const uint8_t g_NanosicReportDesc[] = {
+     /* ---- Collection 1: Keyboard (Report ID 0x05) ---- */
+@@ -187,6 +188,17 @@
+     0x05, 0x0C, 0x0A, 0x38, 0x02, /* AC Pan (Horizontal Wheel) */
+     0x81, 0x06,        /*     Input (Data,Var,Rel) */
+     0xC0,
++    0xC0,
++
++    /* ---- Collection 6: Keyboard Backlight (Report ID 0x1F) ---- */
++    0x06, 0x56, 0xFF,  /* Usage Page (Vendor Defined 0xFF56) */
++    0x09, 0x01,        /* Usage (Keyboard Backlight) */
++    0xA1, 0x01,        /* Collection (Application) */
++    0x85, REPORT_ID_BACKLIGHT,
++    0x09, 0x02,        /*   Usage (Requested Brightness Percentage) */
++    0x15, 0x00, 0x25, 0x64,
++    0x75, 0x08, 0x95, 0x01,
++    0xB1, 0x02,        /*   Feature (Data,Var,Abs) */
+     0xC0
+ };
+ 
+@@ -226,11 +238,14 @@
+     }
+     if (!NT_SUCCESS(st))
+         return st;
+-    if (iosb.Information < sizeof(*out) ||
+-        out->magic != NANOSIC_BRIDGE_MAGIC ||
+-        out->version != NANOSIC_BRIDGE_VERSION ||
++    if (iosb.Information < NANOSIC_BRIDGE_V1_SIZE || out->magic != NANOSIC_BRIDGE_MAGIC ||
+         !out->parent_ctx || !out->attach_slot || !out->detach_slot)
+         return STATUS_INVALID_DEVICE_REQUEST;
++    if (out->version == NANOSIC_BRIDGE_VERSION_V1) {
++        out->get_backlight = NULL;
++    } else if (out->version != NANOSIC_BRIDGE_VERSION || iosb.Information < sizeof(*out)) {
++        return STATUS_INVALID_DEVICE_REQUEST;
++    }
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -286,6 +301,13 @@
+         } else if (packet->reportId == REPORT_ID_PTP_SELECTIVE && ext->bridge.set_selective) {
+             st = ext->bridge.set_selective(ext->bridge.parent_ctx, (uint8_t)(packet->reportBuffer[1] & 0x03U));
+             if (NT_SUCCESS(st)) info = 2;
++        } else if (packet->reportId == REPORT_ID_BACKLIGHT) {
++            if (packet->reportBuffer[1] > WN8030_BACKLIGHT_MAX) {
++                st = STATUS_INVALID_PARAMETER;
++            } else if (ext->bridge.get_backlight && ext->bridge.set_backlight) {
++                st = ext->bridge.set_backlight(ext->bridge.parent_ctx, packet->reportBuffer[1]);
++                if (NT_SUCCESS(st)) info = 2;
++            }
+         } else if (packet->reportId == REPORT_ID_TOUCHPAD && ext->bridge.set_backlight) {
+             st = ext->bridge.set_backlight(ext->bridge.parent_ctx, packet->reportBuffer[1]);
+             if (NT_SUCCESS(st)) info = 2;
+@@ -294,6 +316,16 @@
+         HID_XFER_PACKET *packet = (HID_XFER_PACKET *)Irp->UserBuffer;
+         if (!packet->reportBuffer) {
+             st = STATUS_BUFFER_TOO_SMALL;
++        } else if (packet->reportId == REPORT_ID_BACKLIGHT) {
++            if (packet->reportBufferLen < 2U) {
++                st = STATUS_BUFFER_TOO_SMALL;
++            } else if (ext->bound && ext->bridge.get_backlight) {
++                st = ext->bridge.get_backlight(ext->bridge.parent_ctx, &packet->reportBuffer[1]);
++                if (NT_SUCCESS(st)) {
++                    packet->reportBuffer[0] = REPORT_ID_BACKLIGHT;
++                    info = 2;
++                }
++            }
+         } else if ((packet->reportId == REPORT_ID_PTP_CAPS || packet->reportId == REPORT_ID_TOUCHPAD) &&
+                    packet->reportBufferLen >= 2U) {
+             packet->reportBuffer[0] = packet->reportId;
