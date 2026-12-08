@@ -83,3 +83,41 @@ This project is free software: you can redistribute it and/or modify it under th
 This program is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**; without even the implied warranty of **MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE**. See the [LICENSE](LICENSE) file for the full GNU Affero General Public License v3.0 text.
 
 Upstream third-party projects used by individual components (such as DXVK under zlib, `triton` under MIT, Mesa 3D under MIT, and `vkd3d-proton` under LGPL-2.1) retain their respective upstream licenses.
+
+### HyperOS 4.x (Android 17) boot images: host-side migration path
+
+HyperOS 4.0.2.0+ stock `boot.img` uses a **gzip-compressed kernel** and a non-empty
+**in-boot ramdisk** (`ramdisk_size > 0`).  `WinShengUefiFlash.exe --dualboot` (the
+WinPE migration path) only supports uncompressed kernels with `ramdisk_size == 0`,
+so it reports `Dualboot in-place patching failed with code=2`.
+
+For these devices migrate from the host instead (verified on real hardware,
+Xiaomi Pad 6S Pro 12GB / SM8550 / HyperOS 4.0.2.0.XPYCNXM, both Windows 11 and
+HyperOS boot correctly and the Sharky Boot Menu shows Windows / HyperOS /
+Fastboot):
+
+```bash
+# 1) build the single-slot dualboot image (gzip kernel is decompressed,
+#    stock in-boot ramdisk is preserved byte-for-byte)
+python3 installer/patch_dualboot.py patch \
+    --boot boot.img \
+    --shim dist/BootShim.Dualboot.bin \
+    --fd dist/SILICIUM_UEFI_12GB.fd \
+    --out boot_dualboot.img
+
+# 2) flash it, flash the bridge UEFI to the current legacy slot, reboot
+fastboot flash boot_a boot_dualboot.img
+fastboot flash boot_b dist/UEFI-sheng-12gb.img
+fastboot reboot
+```
+
+The bridge UEFI on `boot_b` auto-migrates the legacy 2-slot layout (GPT A/B
+attributes + UFS `bBootLunEn`) onto the patched slot and boots the Sharky Boot
+Menu.  Existing Windows/HyperOS data is untouched.
+
+Rollback:
+
+```bash
+fastboot flash boot_a boot.img                      # original stock boot.img
+fastboot flash boot_b UEFI-sheng-12gb.img           # previous legacy 2-slot UEFI
+```
