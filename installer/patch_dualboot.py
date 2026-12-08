@@ -6,17 +6,33 @@ patcher, lossless updater, unpatcher, and inspector for Xiaomi Pad 6S Pro (sheng
 Matches WinShengUefiCore.h and BootShim/BootShim.Dualboot.S bit-for-bit.
 Zero external dependencies (Python 3 stdlib only).
 
+HyperOS 4.x (Android 17) support
+--------------------------------
+HyperOS 4.x stock boot images use a gzip-compressed ARM64 kernel and keep a
+non-empty ramdisk inside boot.img (no separate vendor_boot ramdisk).  The
+in-place C patcher (tools/WinShengUefiFlash.c) intentionally only handles
+uncompressed kernels with ramdisk_size == 0, so it returns PATCH_ERR_BOOT_HDR
+(code 2) on HyperOS 4.x devices.  This host-side patcher now handles both:
+
+  * gzip kernel   -> decompressed with zlib/gzip and laid out as a raw ARM64
+                     Image with BootShim.Dualboot overlaid at +0x00.
+  * ramdisk_size>0 -> the stock ramdisk is moved to the page-aligned offset
+                     after the new (larger) kernel area and preserved
+                     byte-for-byte, so Android still boots.
+
 Usage:
   python3 patch_dualboot.py inspect <boot.img>
   python3 patch_dualboot.py patch --boot <stock_or_patched.img> --shim <BootShim.Dualboot.bin> --fd <SILICIUM_UEFI.fd> --out <boot_dualboot.img>
-  python3 patch_dualboot.py unpatch --boot <boot_dualboot.img> --out <boot_stock.img>
+  python3 patch_dualboot.py unpatch --boot <boot_dualboot.img> --out <boot_stock.img> [--original <stock boot.img>]
   python3 patch_dualboot.py --self-test [--shim <BootShim.Dualboot.bin>]
 """
 from __future__ import annotations
 
 import argparse
+import gzip
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 SECTOR_SIZE = 4096
@@ -33,10 +49,26 @@ MIN_FD_SIZE = 64 * 1024
 MAX_FD_SIZE = 16 * 1024 * 1024
 MIN_KERNEL_SIZE = 4 * 1024 * 1024
 MAX_BOOT_SIZE = 128 * 1024 * 1024
+# Guard against absurd/decompression-bomb gzip payloads (real HyperOS 4 kernel ~46 MiB).
+MAX_DECOMPRESSED_KERNEL = 96 * 1024 * 1024
+
+GZIP_MAGIC = b"\x1f\x8b"
+LZ4_MAGIC = b"\x02\x21\x4c\x18"
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
 
 def align_up(v: int, a: int) -> int:
     return (v + (a - 1)) & ~(a - 1)
+
+
+def kernel_compression(kbase: bytes) -> str:
+    if kbase[:2] == GZIP_MAGIC:
+        return "gzip"
+    if kbase[:4] == LZ4_MAGIC:
+        return "lz4"
+    if kbase[:4] == ZSTD_MAGIC:
+        return "zstd"
+    return "none"
 
 
 def validate_shim(shim: bytes) -> tuple[int, int]:
@@ -57,6 +89,13 @@ def validate_shim(shim: bytes) -> tuple[int, int]:
     return fd_base, fd_size
 
 
+def ramdisk_offset(header: bytes) -> int:
+    ksz, rsz = struct.unpack_from("<II", header, 8)
+    if rsz == 0:
+        return 0
+    return align_up(SECTOR_SIZE + align_up(ksz, SECTOR_SIZE), SECTOR_SIZE)
+
+
 def inspect_boot_bytes(data: bytes) -> dict:
     if len(data) < 2 * SECTOR_SIZE or data[:8] != ANDROID_MAGIC:
         return {"kind": "unknown", "reason": "missing ANDROID! magic or too short"}
@@ -66,12 +105,15 @@ def inspect_boot_bytes(data: bytes) -> dict:
     sig_sz = struct.unpack_from("<I", data, 44)[0]
     kbase = data[SECTOR_SIZE:]
     kstart = 0x14 if kbase[:16] == UNC_SIG else 0
+    comp = kernel_compression(kbase)
     info = {
         "header_version": hdr_ver,
         "header_size": hdr_sz,
         "kernel_size": ksz,
         "ramdisk_size": rsz,
+        "ramdisk_offset": ramdisk_offset(data[:SECTOR_SIZE]),
         "signature_size": sig_sz,
+        "kernel_compression": comp,
         "uncompressed_img_wrapper": kstart == 0x14,
     }
     if len(kbase) >= kstart + 0x68 and kbase[kstart + 0x38:kstart + 0x3C] == ARM64_MAGIC:
@@ -94,7 +136,7 @@ def inspect_boot_bytes(data: bytes) -> dict:
             return info
     if hdr_ver == 4 and rsz == 0 and 65536 <= ksz < MIN_KERNEL_SIZE:
         info["kind"] = "legacy-uefi"
-    elif ksz >= MIN_KERNEL_SIZE:
+    elif comp == "gzip" or ksz >= MIN_KERNEL_SIZE:
         info["kind"] = "stock-hyperos"
     else:
         info["kind"] = "unknown"
@@ -107,9 +149,10 @@ def patch_boot_bytes(boot_data: bytes, shim: bytes, uefi_fd: bytes, part_bytes: 
     cur_ksz, rsz = struct.unpack_from("<II", boot_data, 8)
     hdr_sz = struct.unpack_from("<I", boot_data, 20)[0]
     hdr_ver = struct.unpack_from("<I", boot_data, 40)[0]
-    if hdr_ver != 4 or rsz != 0 or not (1580 <= hdr_sz <= SECTOR_SIZE):
+    # HyperOS 4.x keeps a non-empty ramdisk inside boot.img: allow rsz > 0.
+    if hdr_ver != 4 or not (1580 <= hdr_sz <= SECTOR_SIZE):
         raise ValueError(f"Unsupported Android Boot Image header: ver={hdr_ver} rsz={rsz} hdr_sz={hdr_sz}")
-    if cur_ksz < MIN_KERNEL_SIZE or SECTOR_SIZE + cur_ksz > len(boot_data):
+    if SECTOR_SIZE + cur_ksz > len(boot_data):
         raise ValueError(f"Invalid or truncated kernel payload: cur_ksz={cur_ksz}, file_len={len(boot_data)}")
 
     fd_base, _ = validate_shim(shim)
@@ -117,9 +160,31 @@ def patch_boot_bytes(boot_data: bytes, shim: bytes, uefi_fd: bytes, part_bytes: 
         raise ValueError(f"Invalid SILICIUM_UEFI.fd size: {len(uefi_fd)} bytes")
     aligned_fd = align_up(len(uefi_fd), SECTOR_SIZE)
 
-    kbase = boot_data[SECTOR_SIZE:SECTOR_SIZE + cur_ksz]
-    if kbase[:2] == b"\x1f\x8b" or kbase[:4] in (b"\x02\x21\x4c\x18", b"\x28\xb5\x2f\xfd"):
-        raise ValueError("Kernel payload is compressed (gzip/lz4/zstd); uncompressed ARM64 Image required")
+    kbase_raw = boot_data[SECTOR_SIZE:SECTOR_SIZE + cur_ksz]
+    comp = kernel_compression(kbase_raw)
+    if comp == "gzip":
+        try:
+            kbase = gzip.decompress(kbase_raw)
+        except (OSError, zlib.error) as exc:
+            raise ValueError(f"Corrupt gzip HyperOS kernel (kernel_size={cur_ksz}): {exc}") from exc
+        if len(kbase) > MAX_DECOMPRESSED_KERNEL:
+            raise ValueError(f"Decompressed kernel too large: {len(kbase)} bytes")
+    elif comp in ("lz4", "zstd"):
+        raise ValueError(f"Kernel payload is compressed with {comp}; only gzip (HyperOS 4.x) and raw ARM64 are supported")
+    else:
+        kbase = kbase_raw
+        if cur_ksz < MIN_KERNEL_SIZE:
+            raise ValueError(f"Invalid kernel payload: cur_ksz={cur_ksz}")
+    if len(kbase) < MIN_KERNEL_SIZE:
+        raise ValueError(f"Kernel payload too small: {len(kbase)} bytes")
+
+    # Preserve the in-boot ramdisk (HyperOS 4.x: ramdisk_size != 0).
+    rsz_off = align_up(SECTOR_SIZE + align_up(cur_ksz, SECTOR_SIZE), SECTOR_SIZE)
+    ramdisk = b""
+    if rsz:
+        if rsz_off + rsz > len(boot_data):
+            raise ValueError(f"Truncated ramdisk: offset={rsz_off} size={rsz} file_len={len(boot_data)}")
+        ramdisk = boot_data[rsz_off:rsz_off + rsz]
 
     kstart = 0x14 if kbase[:16] == UNC_SIG else 0
     khdr = kbase[kstart:]
@@ -134,7 +199,7 @@ def patch_boot_bytes(boot_data: bytes, shim: bytes, uefi_fd: bytes, part_bytes: 
         text_offset = struct.unpack_from("<Q", khdr, 0x08)[0]
         flags = struct.unpack_from("<Q", khdr, 0x18)[0]
         aligned_orig_k = struct.unpack_from("<Q", khdr, 0x30)[0]
-        if aligned_orig_k < MIN_KERNEL_SIZE or kstart + aligned_orig_k > cur_ksz:
+        if aligned_orig_k < MIN_KERNEL_SIZE or kstart + aligned_orig_k > len(kbase):
             raise ValueError(f"Corrupt dualboot _KernelSize=0x{aligned_orig_k:x}")
         if khdr[0x60:0x68] == EXT_SIG:
             orig_img_sz, orig_c01, orig_raw_pe = struct.unpack_from("<QQQ", khdr, 0x48)
@@ -157,7 +222,7 @@ def patch_boot_bytes(boot_data: bytes, shim: bytes, uefi_fd: bytes, part_bytes: 
             raise ValueError(f"Stock kernel lacks ARM64 entry branch (code0=0x{code0:08x} code1=0x{code1:08x})")
         text_offset, orig_img_sz, flags = struct.unpack_from("<QQQ", khdr, 0x08)
         orig_pe = struct.unpack_from("<I", khdr, 0x3C)[0]
-        raw_k = cur_ksz - kstart
+        raw_k = len(kbase) - kstart
         orig_c01 = code0 | (code1 << 32)
         orig_raw_pe = raw_k | (orig_pe << 32)
         aligned_orig_k = align_up(raw_k, SECTOR_SIZE)
@@ -167,8 +232,10 @@ def patch_boot_bytes(boot_data: bytes, shim: bytes, uefi_fd: bytes, part_bytes: 
 
     new_ksz = kstart + aligned_orig_k + aligned_fd
     total_bytes = SECTOR_SIZE + align_up(new_ksz, SECTOR_SIZE)
-    if total_bytes > MAX_BOOT_SIZE or (part_bytes > 0 and total_bytes > part_bytes):
-        raise ValueError(f"Patched boot image ({total_bytes} B) exceeds limit ({part_bytes} B)")
+    if total_bytes > MAX_BOOT_SIZE or (part_bytes > 0 and total_bytes + len(ramdisk) > part_bytes):
+        raise ValueError(
+            f"Patched boot image (kernel {total_bytes} B + ramdisk {len(ramdisk)} B) exceeds limit ({part_bytes} B)"
+        )
 
     needed_img_sz = max(orig_img_sz, aligned_orig_k + aligned_fd)
     patched_img_sz = align_up(needed_img_sz, ALIGN_2M)
@@ -198,13 +265,20 @@ def patch_boot_bytes(boot_data: bytes, shim: bytes, uefi_fd: bytes, part_bytes: 
     if rem:
         out += b"\x00" * (SECTOR_SIZE - rem)
     assert len(out) == total_bytes
+    # Keep the stock in-boot ramdisk right after the new (larger) kernel area.
+    if ramdisk:
+        out += ramdisk
     return out, was_update
 
 
-def unpatch_boot_bytes(boot_data: bytes) -> bytes:
+def unpatch_boot_bytes(boot_data: bytes, original: bytes | None = None) -> bytes:
     info = inspect_boot_bytes(boot_data)
     if info.get("kind") != "single-slot-dualboot":
         raise ValueError(f"Input is not a single-slot dualboot image (kind={info.get('kind')})")
+    if original is not None:
+        if original[:8] != ANDROID_MAGIC:
+            raise ValueError("--original is not an Android Boot Image")
+        return bytes(original)
     if not info.get("has_lossless_meta"):
         raise ValueError("Image lacks SHKYDB01 lossless metadata; cannot unpatch automatically")
 
@@ -301,16 +375,64 @@ def run_self_test(shim_path: Path | None) -> None:
     assert ir["image_size"] == 0x2E00000
     assert restored[SECTOR_SIZE + raw_k - 16:SECTOR_SIZE + raw_k] == b"HYPEROS_TAIL_OK!"
 
-    # 4. Reject compressed gzip kernel cleanly
-    gz_boot = bytearray(stock_boot)
-    gz_boot[SECTOR_SIZE:SECTOR_SIZE + 2] = b"\x1f\x8b"
-    try:
-        patch_boot_bytes(bytes(gz_boot), shim, fd_v1)
-        raise AssertionError("Should have rejected compressed kernel!")
-    except ValueError as e:
-        assert "compressed" in str(e).lower()
+    # 4. Reject lz4/zstd compressed kernels cleanly
+    for magic in (LZ4_MAGIC, ZSTD_MAGIC):
+        bad = bytearray(stock_boot)
+        bad[SECTOR_SIZE:SECTOR_SIZE + len(magic)] = magic
+        try:
+            patch_boot_bytes(bytes(bad), shim, fd_v1)
+            raise AssertionError("Should have rejected compressed kernel!")
+        except ValueError as e:
+            assert "compressed" in str(e).lower()
 
-    print("[PASS] patch_dualboot.py self-test: stock -> v1 -> v2 -> unpatch + gzip reject ALL PASSED!")
+    # 5. HyperOS 4.x layout: gzip kernel + non-empty in-boot ramdisk
+    raw_k4 = 6 * 1024 * 1024 + 777
+    k4 = bytearray(raw_k4)
+    struct.pack_into("<IIQQQ", k4, 0, 0xFA405A4D, 0x14A1FFFF, 0, 0x3400000, 0xA)
+    k4[0x38:0x3C] = ARM64_MAGIC
+    struct.pack_into("<I", k4, 0x3C, 0x40)
+    k4[0x2000:0x2010] = b"HYPEROS4_CODE_OK"
+    k4[raw_k4 - 16:raw_k4] = b"HYPEROS4_TAIL_OK"
+    gz_k4 = gzip.compress(bytes(k4), compresslevel=6, mtime=0)
+    ramdisk4 = b"RAMDISK4" + (b"\x5C" * (2 * 1024 * 1024 - 8))
+    hdr4 = bytearray(SECTOR_SIZE)
+    struct.pack_into("<8sIIII", hdr4, 0, ANDROID_MAGIC, len(gz_k4), len(ramdisk4), 0, 1584)
+    struct.pack_into("<I", hdr4, 40, 4)
+    stock4 = bytes(hdr4) + gz_k4
+    stock4 += b"\x00" * (align_up(len(stock4), SECTOR_SIZE) - len(stock4))
+    stock4 += ramdisk4
+    i_stock4 = inspect_boot_bytes(stock4)
+    assert i_stock4["kind"] == "stock-hyperos"
+    assert i_stock4["kernel_compression"] == "gzip"
+    assert i_stock4["ramdisk_size"] == len(ramdisk4)
+
+    db4, upd4 = patch_boot_bytes(stock4, shim, fd_v1)
+    assert not upd4
+    i4 = inspect_boot_bytes(db4)
+    assert i4["kind"] == "single-slot-dualboot"
+    assert i4["kernel_compression"] == "none"
+    assert i4["ramdisk_size"] == len(ramdisk4)
+    assert i4["code1"] == 0x14A1FFFF
+    assert db4[SECTOR_SIZE + 0x2000:SECTOR_SIZE + 0x2010] == b"HYPEROS4_CODE_OK"
+    assert db4[SECTOR_SIZE + raw_k4 - 16:SECTOR_SIZE + raw_k4] == b"HYPEROS4_TAIL_OK"
+    new_ram_off = i4["ramdisk_offset"]
+    assert db4[new_ram_off:new_ram_off + len(ramdisk4)] == ramdisk4, "ramdisk must be preserved byte-for-byte"
+    assert new_ram_off == align_up(SECTOR_SIZE + i4["kernel_size"], SECTOR_SIZE)
+
+    # 6. gzip origin: unpatch without the original restores an equivalent *uncompressed*
+    #    stock image (valid, but not byte-identical to the gzip original); passing the
+    #    original returns it byte-for-byte.
+    restored4 = unpatch_boot_bytes(db4)
+    ir4 = inspect_boot_bytes(restored4)
+    assert ir4["kind"] == "stock-hyperos"
+    assert ir4["kernel_size"] == raw_k4
+    assert ir4["kernel_compression"] == "none"
+    assert ir4["code0"] == 0xFA405A4D and ir4["code1"] == 0x14A1FFFF
+    assert restored4[SECTOR_SIZE + raw_k4 - 16:SECTOR_SIZE + raw_k4] == b"HYPEROS4_TAIL_OK"
+    assert unpatch_boot_bytes(db4, original=stock4) == stock4
+
+    print("[PASS] patch_dualboot.py self-test: stock -> v1 -> v2 -> unpatch + gzip reject "
+          "+ HyperOS 4.x gzip/ramdisk patch ALL PASSED!")
 
 
 def main() -> int:
@@ -331,6 +453,8 @@ def main() -> int:
     p_unp = sub.add_parser("unpatch", help="Restore a single-slot dualboot boot.img back to stock HyperOS header")
     p_unp.add_argument("--boot", type=Path, required=True)
     p_unp.add_argument("--out", type=Path, required=True)
+    p_unp.add_argument("--original", type=Path, default=None,
+                       help="Original stock boot.img (required for gzip HyperOS 4.x images)")
 
     args = ap.parse_args()
     if args.self_test:
@@ -347,7 +471,8 @@ def main() -> int:
         print(f"[OK] {'Updated' if was_upd else 'Patched'} single-slot dualboot image: {args.out} ({len(out):,} bytes)")
         return 0
     if args.cmd == "unpatch":
-        out = unpatch_boot_bytes(args.boot.read_bytes())
+        original = args.original.read_bytes() if args.original else None
+        out = unpatch_boot_bytes(args.boot.read_bytes(), original=original)
         args.out.write_bytes(out)
         print(f"[OK] Restored stock boot image: {args.out} ({len(out):,} bytes)")
         return 0
