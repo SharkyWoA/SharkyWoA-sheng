@@ -1,0 +1,158 @@
+diff --git a/src/NanosicKeyboard.c b/src/NanosicKeyboard.c
+--- a/src/NanosicKeyboard.c
++++ b/src/NanosicKeyboard.c
+@@ -107,7 +107,8 @@
+     BOOLEAN        child_recreate_pending;
+     BOOLEAN        pogo_confirmed;        /* Confirmed physical POGO keyboard presence for child PDO */
+     int8_t         slate_desired;         /* -1 unset, 0=Slate/Tablet, 1=Laptop/Keyboard open */
+-    int8_t         slate_synced;          /* -1 unsynced, 0/1 last value written to PNP0C60 */
++    int8_t         slate_synced;          /* -1 unknown, otherwise the last reported Windows mode */
++    int8_t         slate_pending;         /* -1 idle, otherwise awaiting readback after a toggle */
+     HID_READ_SLOT *active_hid_slot;       /* Protected by IoAcquireCancelSpinLock */
+     ULONG          active_hid_gen;        /* Protected by IoAcquireCancelSpinLock */
+     KEVENT         bus_ev;                /* Wakes keepalive thread for 300 ms detach/fold debounce */
+@@ -459,8 +460,39 @@
+ static void nanosic_append_str(char *dst, size_t *pos, size_t cap, const char *s);
+ static void nanosic_append_hex32(char *dst, size_t *pos, size_t cap, uint32_t v);
+ 
+-/* Injects 1-byte Laptop(1)/Slate(0) state into inbox msgpiowin32.sys (PNP0C60)
+- * via official GUID_GPIOBUTTONS_LAPTOPSLATE_INTERFACE at PASSIVE_LEVEL. */
++/* Registry declarations needed by the freestanding driver build. */
++#define SLATE_KEY_QUERY_VALUE 1U
++#define SLATE_KEY_VALUE_PARTIAL_INFORMATION 2U
++#define SLATE_REG_DWORD 4U
++DLLIMPORT NTSTATUS NTAPI ZwOpenKey(PHANDLE KeyHandle, ULONG DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes);
++DLLIMPORT NTSTATUS NTAPI ZwQueryValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG InformationClass,
++                                       PVOID Information, ULONG Length, PULONG ResultLength);
++
++static int8_t nanosic_read_slate_mode(void) {
++    static const WCHAR key_path[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\PriorityControl";
++    static const WCHAR value_name[] = L"ConvertibleSlateMode";
++    UNICODE_STRING key, value;
++    OBJECT_ATTRIBUTES oa;
++    HANDLE h = NULL;
++    RtlInitUnicodeString(&key, key_path);
++    InitializeObjectAttributes(&oa, &key, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
++    if (!NT_SUCCESS(ZwOpenKey(&h, SLATE_KEY_QUERY_VALUE, &oa)))
++        return -1;
++
++    /* KEY_VALUE_PARTIAL_INFORMATION with room for exactly one DWORD. */
++    struct { ULONG title_index, type, data_length, data; } info = {0};
++    ULONG returned = 0;
++    RtlInitUnicodeString(&value, value_name);
++    NTSTATUS st = ZwQueryValueKey(h, &value, SLATE_KEY_VALUE_PARTIAL_INFORMATION,
++                                 &info, sizeof(info), &returned);
++    ZwClose(h);
++    if (!NT_SUCCESS(st) || returned < sizeof(info) || info.type != SLATE_REG_DWORD ||
++        info.data_length != sizeof(info.data) || info.data > 1U)
++        return -1;
++    return (int8_t)info.data;
++}
++
++/* PNP0C60 toggles on any one-byte write. Query Windows before changing it. */
+ static VOID nanosic_sync_slate_mode(NANOSIC_EXT *ext) {
+     if (!ext || !ext->slate_pdo || !__atomic_load_n(&ext->started, __ATOMIC_ACQUIRE))
+         return;
+@@ -484,28 +516,43 @@
+     InitializeObjectAttributes(&oa, &u, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+     st = ZwCreateFile(&h, FILE_WRITE_DATA | SYNCHRONIZE, &oa, &iosb, NULL,
+                       0U, 0U, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0U);
+-    if (NT_SUCCESS(st) && h) {
+-        uint8_t val = (uint8_t)(ext->slate_desired ? 1U : 0U);
+-        st = ZwWriteFile(h, NULL, NULL, NULL, &iosb, &val, sizeof(val), NULL, NULL);
++    ExFreePoolWithTag(sym_list, 0U);
++    if (!NT_SUCCESS(st) || !h)
++        return;
++
++    int8_t reported = nanosic_read_slate_mode();
++    if (reported < 0 || (ext->slate_pending >= 0 && reported != ext->slate_pending)) {
+         ZwClose(h);
+-        if (NT_SUCCESS(st)) {
+-            ext->slate_synced = ext->slate_desired;
++        return;
++    }
++    ext->slate_pending = -1;
++    ext->slate_synced = reported;
++    if (reported == ext->slate_desired) {
++        ZwClose(h);
++        return;
++    }
++
++    uint8_t toggle = 0U;
++    st = ZwWriteFile(h, NULL, NULL, NULL, &iosb, &toggle, sizeof(toggle), NULL, NULL);
++    ZwClose(h);
++    if (NT_SUCCESS(st)) {
++        /* The registry notification can lag the write. Do not toggle again before readback. */
++        ext->slate_pending = ext->slate_desired;
++        ext->slate_synced = -1;
+ #if NANOSIC_VERBOSE_LOG
+-            ws_log_write(L"\\??\\C:\\Users\\Public\\winsheng_kbd.log",
+-                         val ? "Slate: injected LAPTOP (1) via PNP0C60\r\n"
+-                             : "Slate: injected TABLET/SLATE (0) via PNP0C60\r\n");
++        ws_log_write(L"\\??\\C:\\Users\\Public\\winsheng_kbd.log",
++                     ext->slate_desired ? "Slate: requested LAPTOP (1) via PNP0C60\r\n"
++                                        : "Slate: requested TABLET/SLATE (0) via PNP0C60\r\n");
+ #endif
+-        } else {
+-            char line[96];
+-            size_t pos = 0;
+-            nanosic_append_str(line, &pos, sizeof(line), "Slate: ZwWriteFile FAIL st=");
+-            nanosic_append_hex32(line, &pos, sizeof(line), (uint32_t)st);
+-            nanosic_append_str(line, &pos, sizeof(line), "\r\n");
+-            line[pos] = 0;
+-            ws_log_write(L"\\??\\C:\\Users\\Public\\winsheng_kbd.log", line);
+-        }
+-    }
+-    ExFreePoolWithTag(sym_list, 0U);
++    } else {
++        char line[96];
++        size_t pos = 0;
++        nanosic_append_str(line, &pos, sizeof(line), "Slate: ZwWriteFile FAIL st=");
++        nanosic_append_hex32(line, &pos, sizeof(line), (uint32_t)st);
++        nanosic_append_str(line, &pos, sizeof(line), "\r\n");
++        line[pos] = 0;
++        ws_log_write(L"\\??\\C:\\Users\\Public\\winsheng_kbd.log", line);
++    }
+ }
+ 
+ /* Reconciles dynamic child HID PDO presence AND PNP0C60 Laptop/Slate posture
+@@ -1120,6 +1167,8 @@
+     ULONG pending = __atomic_exchange_n(&ext->pending_irqs, 0U, __ATOMIC_SEQ_CST);
+ 
+     if (events & NANOSIC_EVENT_RESUME) {
++        ext->slate_synced = -1;
++        ext->slate_pending = -1;
+         (void)nanosic_vote_qup2_clocks(ext);
+         (void)nanosic_ensure_irq_armed(ext, NULL);
+         if (!nanosic_write_cmd(ext, WN8030_CMD_KEYBOARD_POWER, 1U)) {
+@@ -1132,6 +1181,7 @@
+                 if (!NanosicReadFrame(ext)) break;
+             }
+         }
++        nanosic_sync_slate_mode(ext);
+         nanosic_log_state(ext, "Resume");
+     }
+     if (events & NANOSIC_EVENT_SYNC) {
+@@ -1163,6 +1213,7 @@
+                 }
+             }
+         }
++        nanosic_update_child_state(ext);
+         nanosic_log_state(ext, "Sync");
+     }
+     if (events & NANOSIC_EVENT_HALL) {
+@@ -1789,12 +1840,13 @@
+     BOOLEAN pwr_ok = nanosic_write_cmd(ext, WN8030_CMD_KEYBOARD_POWER, 1U);
+     ws_sleep_ms(10);
+     nanosic_apply_input_state(ext);
+-    ws_log_write(L"\\??\\C:\\Users\\Public\\winsheng_kbd.log", "NanosicStart v2.6.3.0: OK BusFDO+DynHidPDO+PNP0C60Slate+KbdPluginIPC+MiAuth+safe_gic240+2s_wd\r\n");
++    ws_log_write(L"\\??\\C:\\Users\\Public\\winsheng_kbd.log", "NanosicStart: OK BusFDO+DynHidPDO+PNP0C60SlateReadback+KbdPluginIPC+MiAuth+safe_gic240+2s_wd\r\n");
+ 
+     ext->keyboard_attached = pwr_ok;
+     ext->pogo_confirmed = FALSE;
+     ext->slate_desired = -1;
+     ext->slate_synced = -1;
++    ext->slate_pending = -1;
+     __atomic_store_n(&ext->bus_debounce_deadline, 0LL, __ATOMIC_RELEASE);
+     {
+         LARGE_INTEGER freq = {0};
