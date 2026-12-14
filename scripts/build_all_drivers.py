@@ -146,6 +146,9 @@ def main() -> int:
             "PoRegisterPowerSettingCallback", "PoUnregisterPowerSettingCallback",
             "RtlInitUnicodeString", "RtlFreeUnicodeString",
             "ExAllocatePool2", "ExFreePoolWithTag",
+            "PsCreateSystemThread", "PsTerminateSystemThread",
+            "ObReferenceObjectByHandle", "ObfDereferenceObject",
+            "ExCreateCallback", "ExNotifyCallback",
         ], 0)
         k_objs = []
         for sname in ("WinShengFpc.c", "QteeFpc.c", "QcomRpmh.c"):
