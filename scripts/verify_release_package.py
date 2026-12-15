@@ -8,6 +8,7 @@ Enforces before any release archive is shipped:
      [SourceDisksFiles*], every declared catalog and source file (including optional
      source subdirectories) exists, and every mandatory primary driver binary is present
      and valid PE32+ ARM64.
+     Verify pinned PKCS#7 signatures, exact dual-hash CTL membership and project PE signatures.
   2. All winsheng_test.cer copies under dist/ are byte-identical (and match expected SHA-256).
   3. Exact required UMD/MFT sets exist in dist/umd/ (ARM64) and dist/umd_x86/ (x86) with
      zero extra/unmatched files and 100% SHA-256 byte equality with dist/drivers/{Adreno740,QcomIris}/.
@@ -34,7 +35,11 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import shutil
+import os
 import re
+import subprocess
+import tempfile
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -137,10 +142,11 @@ REQUIRED_UEFI_FDS = (
 
 REQUIRED_UEFI_SHIM = "BootShim.Dualboot.bin"
 
+NATIVE_TOOLS = ("WinShengGptFix.exe", "WinShengGpuVerify.exe", "WinShengUefiFlash.exe", "WinShengRebootFastboot.exe")
+
 REQUIRED_ARM64_PE_TOOLS = (
-    "tools/WinShengGptFix.exe",
-    "tools/WinShengGpuVerify.exe",
-    "tools/WinShengUefiFlash.exe",
+    *(f"tools/{name}" for name in NATIVE_TOOLS),
+    "tools/PresentMon.exe",
     "tools/surface-mode-winui3/ShengControlCenter.exe",
     "tools/surface-mode-winui3/PresentMon.exe",
 )
@@ -488,7 +494,133 @@ def _der_validate_attrs(data: bytes, start: int, end: int, label: str) -> None:
             raise ValueError(f"{label} entry must be {{ OID, SET }}")
 
 
-def verify_pkcs7_catalog(path: Path) -> str | None:
+# Microsoft Windows Hardware Compatibility Publisher, from the v1.9.2 WHQL package.
+WIFI_SIGNER_SHA256 = "2e8072ded075c6b6c0df8c364e9d12319577114991f2455ebc4b364b367f7dba"
+WIFI = "QcomWcn7850Wifi"
+_OID_NAME_VALUE = bytes.fromhex("2b0601040182370c0201")
+_OID_INDIRECT = bytes.fromhex("2b060104018237020104")
+_OID_SHA256 = bytes.fromhex("608648016503040201")
+
+
+def member_hashes(path: Path) -> dict[int, bytes]:
+    """Hash both algorithms in one pass. Omit PE checksum, security directory and WIN_CERTIFICATE."""
+    if path.suffix.lower() not in (".sys", ".dll", ".exe"):
+        chunks = [path.read_bytes()]
+    else:
+        image, err = parse_pe_image(path)
+        if err:
+            raise ValueError(f"{path.name}: {err}")
+        data = memoryview(image["data"])
+        opt = struct.unpack_from("<I", data, 60)[0] + 24
+        security = opt + (112 if image["opt_magic"] == PE32PLUS_MAGIC else 96) + 32
+        offset, size = struct.unpack_from("<II", data, security)
+        if size and offset + size != len(data):
+            raise ValueError(f"{path.name}: trailing data after PE signature")
+        end = len(data) - size
+        headers = struct.unpack_from("<I", data, opt + 60)[0]
+        chunks = [data[:opt + 64], data[opt + 68:security], data[security + 8:headers]]
+        cursor = headers
+        for raw, length in sorted((p, n) for _, _, p, n in image["sections"] if n):
+            chunks.append(data[raw:raw + length])
+            cursor = raw + length
+        chunks.append(data[cursor:end])
+    digests = (hashlib.sha1(), hashlib.sha256())
+    for chunk in chunks:
+        for digest in digests:
+            digest.update(chunk)
+    return {h.digest_size: h.digest() for h in digests}
+
+
+def _verify_members(path: Path, data: bytes, subjects: list) -> None:
+    def children(node, *tags):
+        items = _der_read_children(data, node[1], node[2])
+        if tags and tuple(item[0] for item in items) != tags:
+            raise ValueError("invalid CTL member attribute layout")
+        return items
+
+    def value(node):
+        return data[node[1]:node[2]]
+
+    files = {}
+    for p in path.parent.rglob("*"):
+        if p == path or p.is_dir():
+            continue
+        name = p.relative_to(path.parent).as_posix().casefold()
+        if name in ("winsheng_test.cer", "winsheng_fpc_test.cer"):
+            continue  # Signer certificates are pinned separately, never CTL subjects.
+        if name in files or p.is_symlink():
+            raise ValueError(f"ambiguous member {name}")
+        files[name] = p
+    pending = {(name, size) for name in files for size in (20, 32)}
+    hashes = {}
+    previous = b""
+    for subject in subjects:
+        identifier, attrs = children(subject, 4, 0x31)
+        sid = value(identifier)
+        if sid < previous:
+            raise ValueError("unsorted CTL subjects")
+        previous = sid
+        labels = {}
+        indirect = None
+        for attr in children(attrs):
+            oid, values = children(attr, 6, 0x31)
+            if value(oid) == _OID_NAME_VALUE:
+                for item in children(values):
+                    key, _, raw = children(item, 0x1E, 2, 4)
+                    key = value(key).decode("utf-16-be")
+                    if key in ("File", "FilePath"):
+                        label = value(raw).decode("utf-16-le")
+                        if key in labels or not label.endswith("\0") or "\0" in label[:-1]:
+                            raise ValueError("invalid or duplicate catalog filename")
+                        labels[key] = label[:-1].replace("\\", "/").casefold()
+            elif value(oid) == _OID_INDIRECT:
+                if indirect is not None:
+                    raise ValueError("duplicate indirect digest")
+                item, = children(values, 0x30)
+                _, info = children(item, 0x30, 0x30)
+                alg, digest = children(info, 0x30, 4)
+                if value(children(alg)[0]) != _OID_SHA256 or len(sid) != 32:
+                    raise ValueError("invalid indirect digest algorithm")
+                indirect = value(digest)
+        if len(set(labels.values())) != 1:
+            raise ValueError(f"missing or inconsistent catalog filename {labels}")
+        name = next(iter(labels.values()))
+        pair = (name, len(sid))
+        if pair not in pending:
+            raise ValueError(f"stale, duplicate or unexpected CTL member {name} ({len(sid)} bytes)")
+        if name not in hashes:
+            hashes[name] = member_hashes(files[name])
+        if hashes[name][len(sid)] != sid or (len(sid) == 32 and indirect != sid):
+            raise ValueError(f"{name}: catalog SHA-{1 if len(sid) == 20 else 256} mismatch")
+        pending.remove(pair)
+    if pending:
+        raise ValueError(f"missing catalog hashes (file, digest size): {sorted(pending)}")
+
+
+def _verify_catalog_signature(path: Path, expected: str) -> None:
+    # smime supports PKCS#7 v1.5's unwrapped CTL. Pin the actual signer instead
+    # of using the host's TLS trust store or trusting the embedded cert set.
+    with tempfile.TemporaryDirectory() as tmp:
+        pem = Path(tmp) / "signer.pem"
+        subprocess.run(["openssl", "smime", "-verify", "-binary", "-inform", "DER", "-noverify",
+                        "-in", path, "-signer", pem], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
+        cert = subprocess.check_output(["openssl", "x509", "-in", pem, "-outform", "DER"])
+        if hashlib.sha256(cert).hexdigest() != expected.lower():
+            raise ValueError(f"{path.name}: unexpected PKCS#7 signer")
+
+
+def verify_signed_pe(path: Path, cert: Path, expected: str) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        pem = Path(tmp) / "signer.pem"
+        subprocess.run(["openssl", "x509", "-inform", "DER", "-in", cert, "-out", pem], check=True)
+        result = subprocess.run([os.environ.get("OSSLSIGNCODE") or shutil.which("osslsigncode") or "/opt/homebrew/bin/osslsigncode", "verify",
+                                 "-CAfile", pem, "-require-leaf-hash", f"sha256:{expected.lower()}",
+                                 "-in", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode:
+            raise ValueError(f"{path.name}: Authenticode verification failed: {result.stdout[-500:]}")
+
+
+def verify_pkcs7_catalog(path: Path, expected_cert_sha256: str | None = None) -> str | None:
     """Strictly parse and recursively validate ASN.1 DER PKCS#7 SignedData Microsoft Catalog (.cat)."""
     try:
         data = path.read_bytes()
@@ -666,8 +798,20 @@ def verify_pkcs7_catalog(path: Path) -> str | None:
                 tail_idx += 1
             if tail_idx != len(sf):
                 return f"SignerInfo contains unexpected trailing elements ({len(sf) - tail_idx})"
-    except ValueError as exc:
-        return f"malformed ASN.1 DER structure ({exc})"
+        if len(si_kids) != 1:
+            return "expected exactly one catalog signer"
+        _verify_members(path, data, ts_kids)
+        if path.parent.name == WIFI:
+            expected = WIFI_SIGNER_SHA256
+        else:
+            expected = sha256_file(path.parent / "winsheng_test.cer")
+            if expected_cert_sha256 and expected != expected_cert_sha256.lower():
+                return "unexpected package certificate"
+        _verify_catalog_signature(path, expected)
+    except subprocess.CalledProcessError as exc:
+        return f"PKCS#7 signature verification failed ({exc})"
+    except (OSError, ValueError, IndexError) as exc:
+        return f"invalid DER or catalog contents ({exc})"
     return None
 
 
@@ -1239,6 +1383,21 @@ def _validate_ps1_file(path: Path, label: str, errors: list[str]) -> None:
         errors.append(f"Packaged PowerShell script has no executable statements: {label}")
 
 
+def project_binaries(dist: Path):
+    for p in (dist / "drivers").glob("*/*"):
+        if p.parent.name != WIFI and p.suffix.lower() in (".dll", ".exe", ".sys"):
+            yield p
+    for name in NATIVE_TOOLS:
+        yield dist / "tools" / name
+    for _, name in REQUIRED_PEN_TOOLS:
+        yield dist / "tools/pen" / name
+    tray = dist / "tools/surface-mode/ShengSurfaceMode.exe"
+    if tray.is_file():
+        yield tray
+    for suffix in (".exe", ".dll"):
+        yield dist / "tools/surface-mode-winui3" / ("ShengControlCenter" + suffix)
+
+
 def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: str = CANONICAL_TEST_CERT_SHA256) -> list[str]:
     errors: list[str] = []
     dist = root / "dist"
@@ -1317,8 +1476,8 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
     # 2. Zero macOS metadata junk and zero case-colliding paths anywhere in dist/ (Windows target is case-insensitive)
     seen_dist_ci: dict[str, str] = {}
     for entry in sorted(dist.rglob("*")):
-        if entry.name == ".DS_Store" or entry.name.startswith("._"):
-            errors.append(f"macOS metadata junk found in dist/: {entry.relative_to(dist)}")
+        if entry.is_symlink() or entry.name in (".DS_Store", "__pycache__") or entry.name.startswith("._") or entry.suffix == ".pyc":
+            errors.append(f"metadata or symlink found in dist/: {entry.relative_to(dist)}")
         rel_ci = entry.relative_to(dist).as_posix()
         low_ci = rel_ci.lower()
         if low_ci in seen_dist_ci:
@@ -1328,6 +1487,11 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
 
     # 3. Verify all 17 required driver packages (INF structure, catalogs, SourceDisksFiles, primary binaries)
     drivers_dir = dist / "drivers"
+    if drivers_dir.is_dir():
+        for child in drivers_dir.iterdir():
+            if child.name not in REQUIRED_DRIVERS:
+                errors.append(f"Unexpected driver package or file: {child.name}")
+    verified = 0
     for drv, req_bins in REQUIRED_DRIVER_BINARIES.items():
         ddir = drivers_dir / drv
         if not ddir.is_dir():
@@ -1338,6 +1502,7 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
             errors.append(f"Driver package has no .inf file: dist/drivers/{drv}/")
             continue
         declared_arm64_resolved_paths: set[Path] = set()
+        declared_cats = set()
         for inf in infs:
             has_version, catalogs, src_files, unresolved = parse_inf_requirements(inf)
             rel_inf = inf.relative_to(dist).as_posix()
@@ -1356,9 +1521,7 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
                     if cat_path is None:
                         errors.append(f"Missing CatalogFile '{cat_name}' declared by dist/{rel_inf}")
                     else:
-                        cat_err = verify_pkcs7_catalog(cat_path)
-                        if cat_err:
-                            errors.append(f"Invalid PKCS#7 catalog '{cat_name}' in dist/drivers/{drv}/: {cat_err}")
+                        declared_cats.add(cat_path)
                 if not has_arm64_cat:
                     errors.append(
                         f"INF has no ARM64-applicable CatalogFile (CatalogFile / CatalogFile.NT / CatalogFile.NTARM64): dist/{rel_inf}"
@@ -1375,6 +1538,16 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
                 elif _is_arm64_inf_deco(deco):
                     declared_arm64_resolved_paths.add(sf_path.resolve())
 
+        actual_cats = {p for p in ddir.rglob("*") if p.suffix.lower() == ".cat"}
+        if len(actual_cats) != 1 or actual_cats != declared_cats:
+            errors.append(f"Expected exactly one declared catalog in {drv}")
+        for cat in actual_cats:
+            cat_err = verify_pkcs7_catalog(cat, expected_cert_sha256)
+            if cat_err:
+                errors.append(f"Invalid PKCS#7 catalog {drv}/{cat.name}: {cat_err}")
+            else:
+                verified += 1
+
         for req_bin in req_bins:
             bpath = find_ci_path(ddir, req_bin)
             if bpath is None:
@@ -1389,6 +1562,8 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
                     pe, perr = parse_pe_image(bpath)
                     if perr or pe is None or pe["machine"] != IMAGE_FILE_MACHINE_ARM64:
                         errors.append(f"Invalid ARM64 .sys binary dist/drivers/{drv}/{req_bin}: {perr or hex(pe['machine'])}")
+
+    print(f"Verified {verified}/{len(REQUIRED_DRIVERS)} signed catalogs and SHA-1/SHA-256 member sets")
 
     # 3b. Enforce exact filenames referenced directly by WinShengInit.ps1 & unattend cert install (P1-R4-09, P2-R7-05)
     for req_init_rel in (
@@ -1424,7 +1599,7 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
             _validate_ps1_file(create_root_ps1, "dist/drivers/FpcFingerprint/create_root_dev.ps1", errors)
 
     # 5. Certificate consistency across all winsheng_test.cer copies (case-insensitive to match Windows NTFS)
-    cer_files = [p for p in sorted(dist.rglob("*")) if p.is_file() and p.name.lower() == "winsheng_test.cer"]
+    cer_files = [p for p in sorted(dist.rglob("*")) if p.is_file() and p.name.lower() in ("winsheng_test.cer", "winsheng_fpc_test.cer")]
     if not cer_files:
         errors.append("No winsheng_test.cer found under dist/")
     else:
@@ -1436,6 +1611,24 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
             errors.append(
                 f"winsheng_test.cer SHA-256 {next(iter(unique_hashes))} != canonical {expected_cert_sha256.lower()}"
             )
+
+    if not re.fullmatch("[a-fA-F0-9]{64}", expected_cert_sha256):
+        errors.append("Expected a 64-digit certificate SHA-256 pin")
+    elif cer_files:
+        for binary in project_binaries(dist):
+            try:
+                verify_signed_pe(binary, cer_files[0], expected_cert_sha256)
+            except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+                errors.append(f"{binary.relative_to(dist)}: {exc}")
+    ui = dist / "tools/surface-mode-winui3"
+    for name in ("ShengControlCenter.deps.json", "ShengControlCenter.runtimeconfig.json",
+                 "coreclr.dll", "hostfxr.dll", "hostpolicy.dll", "resources.pri"):
+        if not (ui / name).is_file() or not (ui / name).stat().st_size:
+            errors.append(f"Missing or empty WinUI runtime file {name}")
+    present = dist / "tools/PresentMon.exe"
+    mirror = dist / "tools/surface-mode-winui3/PresentMon.exe"
+    if present.is_file() and mirror.is_file() and sha256_file(present) != sha256_file(mirror):
+        errors.append("PresentMon.exe mirror mismatch")
 
     # 6. Exact bidirectional 100% SHA-256 parity for dist/umd/ (ARM64), dist/umd_x86/ (x86),
     #    and ALL .dll/.json files inside dist/drivers/{Adreno740,QcomIris}/
@@ -1644,7 +1837,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Verify SharkyWoA-sheng release package integrity")
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1], help="Release root directory containing dist/, scripts/, installer/")
     ap.add_argument("--write-sums", action="store_true", help="Regenerate dist/SHA256SUMS.txt after all structural/parity checks pass, then verify read-back")
-    ap.add_argument("--expected-cert-sha256", default=CANONICAL_TEST_CERT_SHA256, help="Expected SHA-256 of canonical winsheng_test.cer (empty to skip pin)")
+    ap.add_argument("--expected-cert-sha256", default=CANONICAL_TEST_CERT_SHA256, help="Expected SHA-256 of canonical winsheng_test.cer")
     args = ap.parse_args()
 
     errors = verify_package(args.root.resolve(), write_sums=args.write_sums, expected_cert_sha256=args.expected_cert_sha256)
