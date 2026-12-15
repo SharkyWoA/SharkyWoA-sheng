@@ -116,6 +116,24 @@ class ReleaseGate(unittest.TestCase):
 
 
 class WinPE(unittest.TestCase):
+    def test_driver_certificate_in_both_offline_stores(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp) / "winsheng_test.cer"
+            cert.write_bytes(b"driver package certificate")
+            thumb, blob = payload._build_windows_cert_reg_blob(cert)
+        for mode, esp in (("single", 27), ("dual", 30)):
+            args = mode, esp, esp + 1, esp + 2
+            for cmd, failure in (
+                (payload.generate_pe_install_cmd(*args, 1, thumb, blob), "reg_soft_fail"),
+                (payload.generate_pe_update_drivers_cmd(*args, thumb, blob), "upd_soft_fail"),
+            ):
+                for store in ("ROOT", "TrustedPublisher"):
+                    key = rf"SystemCertificates\{store}\Certificates\{thumb}"
+                    lines = cmd.splitlines()
+                    index, = [i for i, line in enumerate(lines) if key in line]
+                    self.assertIn(f"/t REG_BINARY /d {blob} /f", lines[index])
+                    self.assertIn(f'if not "!ERRORLEVEL!"=="0" goto :{failure}', lines[index + 1])
+
     def test_command_paths(self):
         for mode, esp in (("single", 27), ("dual", 30)):
             args = mode, esp, esp + 1, esp + 2
