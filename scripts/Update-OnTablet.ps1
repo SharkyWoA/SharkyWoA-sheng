@@ -245,6 +245,10 @@ try {
                 } catch {}
             }
         }
+        if ($CertObj) {
+            $okRoot = Test-Path -LiteralPath "Cert:\LocalMachine\Root\$($CertObj.Thumbprint)"
+            $okPub = Test-Path -LiteralPath "Cert:\LocalMachine\TrustedPublisher\$($CertObj.Thumbprint)"
+        }
         if (-not ($okRoot -and $okPub)) {
             Write-Warning "[WARN] Failed trusting ${Label} (ROOT=$okRoot, TrustedPublisher=$okPub)"
             return $false
@@ -263,16 +267,7 @@ try {
             $x509 = New-Object Security.Cryptography.X509Certificates.X509Certificate2($cf.FullName)
             if (Add-TrustedCert -CertObj $x509 -CerPath $cf.FullName -Label "certificate file $($cf.Name)") { $certsTrusted++ }
         } catch {
-            $pEap = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            try {
-                & certutil -addstore -f ROOT $cf.FullName 2>&1 | Out-Null
-                & certutil -addstore -f TrustedPublisher $cf.FullName 2>&1 | Out-Null
-            } finally {
-                $ErrorActionPreference = $pEap
-            }
-            Write-Host "[OK] Trusted certificate file: $($cf.Name)"
-            $certsTrusted++
+            Write-Warning "[WARN] Failed to trust $($cf.FullName): $($_.Exception.Message)"
         }
     }
     $catFiles = @(Get-ChildItem -LiteralPath $srcDrivers -Recurse -Filter '*.cat' -ErrorAction SilentlyContinue)
@@ -294,6 +289,19 @@ try {
     }
     if ($certsTrusted -eq 0) {
         Write-Warning "[WARN] No certificate trusted from $srcDrivers"
+    }
+
+    $keysDir = Join-Path $srcDrivers 'ShengKeys'
+    if (Test-Path -LiteralPath (Join-Path $keysDir 'ShengKeys.inf')) {
+        $keysCert = Join-Path $keysDir 'winsheng_test.cer'
+        try {
+            $keysSigner = [Security.Cryptography.X509Certificates.X509Certificate2]::new($keysCert)
+            if (-not $trustedThumbs.ContainsKey($keysSigner.Thumbprint)) {
+                throw "Missing trust in LocalMachine Root or TrustedPublisher ($($keysSigner.Thumbprint))"
+            }
+        } catch {
+            throw "ShengKeys certificate check failed before driver installation: $($_.Exception.Message)"
+        }
     }
 
     # 3. Stop running WinSheng helper apps so tool binaries can be replaced cleanly

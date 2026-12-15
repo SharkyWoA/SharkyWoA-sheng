@@ -1119,19 +1119,27 @@ if ((Test-Path $gptGuardPs1) -and (Test-Path 'C:\WinSheng\drivers\WinShengGptGua
 # 2. Trust all unique WinSheng test-signing certificates (.cer + non-Microsoft .cat signers)
 Write-Ckpt 'STEP2_CERT'
 $trustedThumbs = @{}
+function Add-WinShengCertificate([string]$Path, [string]$Thumbprint) {
+    if ($trustedThumbs.ContainsKey($Thumbprint)) { return }
+    foreach ($store in 'Root', 'TrustedPublisher') {
+        $entry = "Cert:\LocalMachine\$store\$Thumbprint"
+        if (-not (Test-Path -LiteralPath $entry)) {
+            certutil -addstore -f $store $Path | Out-Null
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $entry)) {
+                throw "Cannot verify $Thumbprint in LocalMachine\$store"
+            }
+        }
+    }
+    $trustedThumbs[$Thumbprint] = $true
+    Write-Host "[CERT] Trusted $Path ($Thumbprint)"
+}
 $cerList = @(Get-ChildItem 'C:\WinSheng\drivers' -Recurse -Filter '*.cer' -ErrorAction SilentlyContinue)
 foreach ($cf in $cerList) {
     try {
-        $x509 = New-Object Security.Cryptography.X509Certificates.X509Certificate2($cf.FullName)
-        if ($trustedThumbs.ContainsKey($x509.Thumbprint)) { continue }
-        certutil -addstore -f ROOT $cf.FullName | Out-Null
-        certutil -addstore -f TrustedPublisher $cf.FullName | Out-Null
-        $trustedThumbs[$x509.Thumbprint] = $true
-        Write-Host "[CERT] Trusted $($cf.Name) ($($x509.Subject), $($x509.Thumbprint))"
+        $x509 = [Security.Cryptography.X509Certificates.X509Certificate2]::new($cf.FullName)
+        Add-WinShengCertificate $cf.FullName $x509.Thumbprint
     } catch {
-        certutil -addstore -f ROOT $cf.FullName | Out-Null
-        certutil -addstore -f TrustedPublisher $cf.FullName | Out-Null
-        Write-Host "[CERT] Trusted $($cf.FullName)"
+        Write-Warning "[CERT] Failed to trust $($cf.FullName): $($_.Exception.Message)"
     }
 }
 $catList = @(Get-ChildItem 'C:\WinSheng\drivers' -Recurse -Filter '*.cat' -ErrorAction SilentlyContinue)
@@ -1143,14 +1151,27 @@ foreach ($catf in $catList) {
             if (-not $trustedThumbs.ContainsKey($tp)) {
                 $tmpCer = Join-Path $env:TEMP ("winsheng_init_signer_{0}.cer" -f $tp)
                 [IO.File]::WriteAllBytes($tmpCer, $sig.SignerCertificate.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))
-                certutil -addstore -f ROOT $tmpCer | Out-Null
-                certutil -addstore -f TrustedPublisher $tmpCer | Out-Null
-                Remove-Item -LiteralPath $tmpCer -Force -ErrorAction SilentlyContinue
-                $trustedThumbs[$tp] = $true
-                Write-Host "[CERT] Trusted catalog signer $($sig.SignerCertificate.Subject) ($tp)"
+                try { Add-WinShengCertificate $tmpCer $tp }
+                finally { Remove-Item -LiteralPath $tmpCer -Force -ErrorAction SilentlyContinue }
             }
         }
-    } catch {}
+    } catch {
+        Write-Warning "[CERT] Could not trust catalog signer for $($catf.Name): $($_.Exception.Message)"
+    }
+}
+
+$keysDir = 'C:\WinSheng\drivers\ShengKeys'
+if (Test-Path -LiteralPath (Join-Path $keysDir 'ShengKeys.inf')) {
+    $keysCert = Join-Path $keysDir 'winsheng_test.cer'
+    try {
+        $keysSigner = [Security.Cryptography.X509Certificates.X509Certificate2]::new($keysCert)
+        if (-not $trustedThumbs.ContainsKey($keysSigner.Thumbprint)) {
+            throw "Missing trust in LocalMachine Root or TrustedPublisher ($($keysSigner.Thumbprint))"
+        }
+    } catch {
+        $script:CriticalErrors++
+        Write-Warning "[ERROR][ShengKeys] Certificate check failed: $($_.Exception.Message)"
+    }
 }
 
 # 3. Ensure authentic sheng firmware & GPU/Video UMDs are in place (SHA256-checked, TrustedInstaller & in-use safe)
