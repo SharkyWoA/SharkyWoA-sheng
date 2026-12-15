@@ -597,16 +597,138 @@ def _verify_members(path: Path, data: bytes, subjects: list) -> None:
         raise ValueError(f"missing catalog hashes (file, digest size): {sorted(pending)}")
 
 
+_OID_CONTENT_TYPE = bytes.fromhex("2a864886f70d010903")
+_OID_MESSAGE_DIGEST = bytes.fromhex("2a864886f70d010904")
+_OID_SHA1 = bytes.fromhex("2b0e03021a")
+_OID_SHA384 = bytes.fromhex("608648016503040202")
+_OID_SHA512 = bytes.fromhex("608648016503040203")
+_DIGEST_ALGS = {
+    _OID_SHA256: "sha256",
+    _OID_SHA384: "sha384",
+    _OID_SHA512: "sha512",
+    _OID_SHA1: "sha1",
+}
+
+
 def _verify_catalog_signature(path: Path, expected: str) -> None:
-    # smime supports PKCS#7 v1.5's unwrapped CTL. Pin the actual signer instead
-    # of using the host's TLS trust store or trusting the embedded cert set.
+    """Verify PKCS#7 / RFC 5652 SignedData catalog signature portable across LibreSSL and OpenSSL 1.1/3.0/3.x.
+
+    OpenSSL 3.0 (Ubuntu 24.04) and LibreSSL fail `openssl smime -verify` with digest failure on
+    Microsoft Authenticode catalogs because the CTL eContent omits the OCTET STRING wrapper.
+    Verify directly per RFC 5652 §5.4/§5.6: match SignerInfo issuerAndSerialNumber to the embedded
+    X.509 certificate, pin SHA-256(cert_der) == expected, verify contentType == szOID_CTL and
+    messageDigest == H(CTL content octets), then verify the signature over the re-tagged SET OF
+    authenticatedAttributes via `openssl dgst -verify`.
+    """
+    data = path.read_bytes()
+    top = _der_read_children(data, 0, len(data))[0]
+    ci = _der_read_children(data, top[1], top[2])
+    sd = _der_read_children(data, ci[1][1], ci[1][2])[0]
+    sd_kids = _der_read_children(data, sd[1], sd[2])
+
+    # encapContentInfo -> [0] EXPLICIT CTL SEQUENCE; Microsoft Authenticode hashes CTL content octets
+    eci_kids = _der_read_children(data, sd_kids[2][1], sd_kids[2][2])
+    ctl_wrap = _der_read_children(data, eci_kids[1][1], eci_kids[1][2])[0]
+    ctl_content = data[ctl_wrap[1]:ctl_wrap[2]]
+
+    # Index embedded X.509 certificates by (raw issuer TLV, raw serial content bytes)
+    certs_node = next((k for k in sd_kids[3:] if k[0] == 0xA0), None)
+    if certs_node is None:
+        raise ValueError(f"{path.name}: SignedData missing embedded certificates")
+    cert_by_ias: dict[tuple[bytes, bytes], bytes] = {}
+    pos = certs_node[1]
+    while pos < certs_node[2]:
+        tag, cs, ce, nxt = _der_read_tlv(data, pos, certs_node[2])
+        if tag == 0x30:
+            cert_der = data[pos:nxt]
+            tbs = _der_read_children(data, cs, ce)[0]
+            tbs_kids = _der_read_children(data, tbs[1], tbs[2])
+            idx = 1 if tbs_kids[0][0] == 0xA0 else 0
+            serial_bytes = data[tbs_kids[idx][1]:tbs_kids[idx][2]]
+            tp = tbs[1]
+            issuer_tlv = b""
+            for k_i in range(idx + 3):
+                _, _, _, tp_next = _der_read_tlv(data, tp, tbs[2])
+                if k_i == idx + 2:
+                    issuer_tlv = data[tp:tp_next]
+                tp = tp_next
+            cert_by_ias[(issuer_tlv, serial_bytes)] = cert_der
+        pos = nxt
+
+    si_node = _der_read_children(data, sd_kids[-1][1], sd_kids[-1][2])[0]
+    sf = _der_read_children(data, si_node[1], si_node[2])
+    if sf[1][0] != 0x30:
+        raise ValueError(f"{path.name}: unsupported SignerIdentifier tag 0x{sf[1][0]:02x}")
+    ias_p = sf[1][1]
+    _, _, _, ias_n1 = _der_read_tlv(data, ias_p, sf[1][2])
+    si_issuer_tlv = data[ias_p:ias_n1]
+    _, s_cs, s_ce, _ = _der_read_tlv(data, ias_n1, sf[1][2])
+    si_serial = data[s_cs:s_ce]
+    signer_cert = cert_by_ias.get((si_issuer_tlv, si_serial))
+    if signer_cert is None:
+        raise ValueError(f"{path.name}: signer certificate not found in SignedData.certificates")
+    if hashlib.sha256(signer_cert).hexdigest() != expected.lower():
+        raise ValueError(f"{path.name}: unexpected PKCS#7 signer")
+
+    dalg_kids = _der_read_children(data, sf[2][1], sf[2][2])
+    dalg_oid = data[dalg_kids[0][1]:dalg_kids[0][2]]
+    alg_name = _DIGEST_ALGS.get(dalg_oid)
+    if alg_name is None:
+        raise ValueError(f"{path.name}: unsupported SignerInfo digestAlgorithm OID {dalg_oid.hex()}")
+
+    if sf[3][0] == 0xA0:
+        # Walk SignerInfo TLVs to capture exact DER slice of authenticatedAttributes [0] and re-tag as SET (0x31)
+        sp = si_node[1]
+        auth_attrs_set = b""
+        auth_kids: list[tuple[int, int, int]] = []
+        for k_i in range(4):
+            t, cs, ce, sp_next = _der_read_tlv(data, sp, si_node[2])
+            if k_i == 3:
+                auth_attrs_set = b"\x31" + data[sp + 1:sp_next]
+                auth_kids = _der_read_children(data, cs, ce)
+            sp = sp_next
+        found_ct: list[bytes] = []
+        found_md: list[bytes] = []
+        for a in auth_kids:
+            ak = _der_read_children(data, a[1], a[2])
+            aoid = data[ak[0][1]:ak[0][2]]
+            avals = _der_read_children(data, ak[1][1], ak[1][2])
+            if aoid == _OID_CONTENT_TYPE:
+                if len(avals) != 1 or avals[0][0] != 0x06:
+                    raise ValueError(f"{path.name}: malformed contentType attribute")
+                found_ct.append(data[avals[0][1]:avals[0][2]])
+            elif aoid == _OID_MESSAGE_DIGEST:
+                if len(avals) != 1 or avals[0][0] != 0x04:
+                    raise ValueError(f"{path.name}: malformed messageDigest attribute")
+                found_md.append(data[avals[0][1]:avals[0][2]])
+        if found_ct != [_OID_MS_CTL]:
+            raise ValueError(f"{path.name}: authenticatedAttributes contentType mismatch")
+        exp_digest = hashlib.new(alg_name, ctl_content).digest()
+        if found_md != [exp_digest]:
+            raise ValueError(f"{path.name}: authenticatedAttributes messageDigest mismatch")
+        signed_payload = auth_attrs_set
+        sig_bytes = data[sf[5][1]:sf[5][2]]
+    else:
+        signed_payload = ctl_content
+        sig_bytes = data[sf[4][1]:sf[4][2]]
+
     with tempfile.TemporaryDirectory() as tmp:
-        pem = Path(tmp) / "signer.pem"
-        subprocess.run(["openssl", "smime", "-verify", "-binary", "-inform", "DER", "-noverify",
-                        "-in", path, "-signer", pem], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True)
-        cert = subprocess.check_output(["openssl", "x509", "-in", pem, "-outform", "DER"])
-        if hashlib.sha256(cert).hexdigest() != expected.lower():
-            raise ValueError(f"{path.name}: unexpected PKCS#7 signer")
+        td = Path(tmp)
+        cder = td / "signer.der"
+        pub = td / "pub.pem"
+        msg = td / "payload.bin"
+        sig = td / "sig.bin"
+        cder.write_bytes(signer_cert)
+        msg.write_bytes(signed_payload)
+        sig.write_bytes(sig_bytes)
+        pub_bytes = subprocess.check_output(["openssl", "x509", "-inform", "DER", "-in", cder, "-pubkey", "-noout"], stderr=subprocess.PIPE)
+        pub.write_bytes(pub_bytes)
+        subprocess.run(
+            ["openssl", "dgst", f"-{alg_name}", "-verify", pub, "-signature", sig, msg],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
 
 
 def verify_signed_pe(path: Path, cert: Path, expected: str) -> None:
