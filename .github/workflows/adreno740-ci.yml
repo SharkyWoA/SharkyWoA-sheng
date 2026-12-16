@@ -42,6 +42,18 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Patch internal EDID monitor name (sheng)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = 'drivers/adreno740/kmd/src/disp.c'
+          $old = 'RtlCopyMemory(&edid[95], "Xiaomi Pad 6S", 13);'
+          $new = 'RtlCopyMemory(&edid[95], "Pad 6S Pro   ", 13);'
+          $text = [System.IO.File]::ReadAllText($p)
+          if (-not $text.Contains($new)) {
+            if (-not $text.Contains($old)) { throw 'EDID monitor-name anchor missing' }
+            [System.IO.File]::WriteAllText($p, $text.Replace($old, $new))
+          }
       - name: Locate or install VS ARM64 MSVC tools
         shell: powershell
         run: |
