@@ -254,10 +254,6 @@ AUD_HW_PATCHES = [
         "        QcomAudLogFmt(\"[MIC] Capture pump stopped (rd_done_ok=%u rd_err=%u bytes=%lld peak=%d nonzero=%u)\\r\\n\",\n                      doneOk, Hw->Glink.rd_done_err_cnt, Hw->CapWriteBytes, peakAbs, nonZero);",
         "        QcomAudLogFmt(\"[MIC] Capture pump stopped (rd_done_ok=%u rd_err=%u bytes=%lld peak=%d nonzero=%u minSz=%u maxSz=%u short=%u)\\r\\n\",\n                      doneOk, Hw->Glink.rd_done_err_cnt, Hw->CapWriteBytes, peakAbs, nonZero, minSz, maxSz, shortDone);",
     ),
-    (
-        "                    KIRQL irql;\n                    KeAcquireSpinLock(&Hw->CapPosLock, &irql);\n                    Hw->CapWriteBytes += (LONG64)dataSz;\n                    Hw->CapLastDoneQpc = KeQueryPerformanceCounter(NULL).QuadPart;\n                    KeReleaseSpinLock(&Hw->CapPosLock, irql);",
-        "                    /* Keep the ring 10ms-aligned: pad a short tail with silence\n                     * instead of letting WaveRT repeat stale data on underrun. */\n                    uint64_t wpos2 = (uint64_t)Hw->CapWriteBytes + (uint64_t)dataSz;\n                    uint32_t rem = (uint32_t)(wpos2 % (uint64_t)slotSz);\n                    uint32_t pad = 0U;\n                    if (rem != 0U) {\n                        pad = slotSz - rem;\n                        uint32_t pr = (uint32_t)(wpos2 % (uint64_t)Hw->CapRingSize);\n                        uint32_t first2 = Hw->CapRingSize - pr;\n                        if (first2 >= pad) {\n                            RtlZeroMemory(Hw->CapRingVa + pr, pad);\n                        } else {\n                            RtlZeroMemory(Hw->CapRingVa + pr, first2);\n                            RtlZeroMemory(Hw->CapRingVa, pad - first2);\n                        }\n                    }\n                    KIRQL irql;\n                    KeAcquireSpinLock(&Hw->CapPosLock, &irql);\n                    Hw->CapWriteBytes += (LONG64)(dataSz + pad);\n                    Hw->CapLastDoneQpc = KeQueryPerformanceCounter(NULL).QuadPart;\n                    KeReleaseSpinLock(&Hw->CapPosLock, irql);",
-    ),
 ]
 
 
@@ -379,8 +375,9 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.15.0",
         "DriverVer   = 12/16/2026,2.4.16.0",
         "DriverVer   = 12/16/2026,2.4.17.0",
+        "DriverVer   = 12/16/2026,2.4.18.0",
     )
-    new = "DriverVer   = 12/16/2026,2.4.18.0"
+    new = "DriverVer   = 12/16/2026,2.4.19.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -391,7 +388,7 @@ def patch(root: Path) -> bool:
         inf.write_text(it, encoding="utf-8", newline="\n")
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.18.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.19.0")
     return True
 
 
