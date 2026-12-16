@@ -19,8 +19,10 @@ SoundWire channels.  This script:
     and 4 (channel 2, lane 2).  HyperOS logical SWRM_TX2/TX3 are master ports
     3/4 on this hardware, not 2/3;
   * routes LPASS TX decimators 0/1 from SWR_MIC4 and SWR_MIC9 respectively;
+  * enables the MICBIAS1..4 TEST_CTL_2 bit0 noise controls from the SM8550
+    vendor wcd938x_enable_micbias() sequence;
   * adds the mandatory PCM_CNV stage to the AudioReach capture graph;
-  * bumps QcomAudio.inf so Windows selects the new package.
+  * bumps QcomAudio.inf so Windows selects the new package (2.4.14.0).
 """
 from __future__ import annotations
 
@@ -38,6 +40,10 @@ DEFINES = """#define WCD938X_DIGITAL_TX_REQ_FB_CTL_0         0x34D0U
 #define WCD938X_MICB2_TEST_CTL_1                0x306EU
 #define WCD938X_MICB3_TEST_CTL_1                0x3071U
 #define WCD938X_MICB4_TEST_CTL_1                0x3074U
+#define WCD938X_MICB1_TEST_CTL_2                0x306CU
+#define WCD938X_MICB2_TEST_CTL_2                0x306FU
+#define WCD938X_MICB3_TEST_CTL_2                0x3072U
+#define WCD938X_MICB4_TEST_CTL_2                0x3075U
 #define WCD938X_TX_3_4_TEST_BLK_EN2             0x308FU
 #define WCD938X_HPH_SURGE_HPHLR_SURGE_EN        0x30E2U
 """
@@ -58,6 +64,16 @@ INIT_BLOCK = """    /* Complete Linux wcd938x_io_init(): TX request feedback, MI
     rc |= qcom_mic_swr_update(m, dev, WCD938X_TX_3_4_TEST_BLK_EN2, 0x01U, 0x00U);
     rc |= qcom_mic_swr_update(m, dev, WCD938X_HPH_SURGE_HPHLR_SURGE_EN, 0xC0U, 0xC0U);
 
+"""
+
+MICB_NOISE_BLOCK = """    /* SM8550 vendor wcd938x_enable_micbias() also sets TEST_CTL_2 bit 0
+     * for MICBIAS1..4.  The previous QcomAudio path only wrote TEST_CTL_1,
+     * so the MICBIAS noise filter/test controls were left at their reset
+     * value and could inject hum into both microphone channels. */
+    (void)qcom_mic_swr_update(m, dev, WCD938X_MICB1_TEST_CTL_2, 0x01U, 0x01U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_MICB2_TEST_CTL_2, 0x01U, 0x01U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_MICB3_TEST_CTL_2, 0x01U, 0x01U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_MICB4_TEST_CTL_2, 0x01U, 0x01U);
 """
 
 NEW_PORT_FUNC = r'''/* ---- SoundWire Bank Switch Helper (Master DIN DP3/DP4 + Slave DP1/DP2) ---- */
@@ -220,6 +236,16 @@ def patch(root: Path) -> bool:
         ct = ct.replace(anchor, INIT_BLOCK + anchor, 1)
         print(f"[patch] added missing wcd938x_io_init writes to {c}")
 
+    # MICBIAS TEST_CTL_2 bit0: present in SM8550 vendor wcd938x_enable_micbias().
+    if "WCD938X_MICB1_TEST_CTL_2, 0x01U, 0x01U" not in ct:
+        anchor = "    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_MICB1, 0xC0U, 0x40U);\n"
+        if anchor not in ct:
+            raise SystemExit(f"MICBIAS enable anchor not found in {c}")
+        ct = ct.replace(anchor, MICB_NOISE_BLOCK + anchor, 1)
+        print(f"[patch] enabled MICBIAS1..4 TEST_CTL_2 noise controls in {c}")
+    else:
+        print(f"[patch] MICBIAS TEST_CTL_2 controls already enabled in {c}")
+
     # SoundWire port mapping: replace the whole port helper.
     if "kMasterPorts" not in ct:
         replaced, n = PORT_FUNC_RE.subn(NEW_PORT_FUNC, ct, count=1)
@@ -279,8 +305,9 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.10.0",
         "DriverVer   = 12/16/2026,2.4.11.0",
         "DriverVer   = 12/16/2026,2.4.12.0",
+        "DriverVer   = 12/16/2026,2.4.13.0",
     )
-    new = "DriverVer   = 12/16/2026,2.4.13.0"
+    new = "DriverVer   = 12/16/2026,2.4.14.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -291,7 +318,7 @@ def patch(root: Path) -> bool:
         inf.write_text(it, encoding="utf-8", newline="\n")
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.13.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.14.0")
     return True
 
 
