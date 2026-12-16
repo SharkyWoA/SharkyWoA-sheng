@@ -164,6 +164,33 @@ NEW_ROUTING = r'''    /* 4. LPASS TX Macro (0x06AE0000) Decimator 0 & 1:
     mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG0(1U), 0x0FU, 0x0AU);
 '''
 
+TX_HPF_OLD = """    /* Configure DEC0 & DEC1: AMIC (bit 7 = 0), HPF 150Hz (bits [6:5] = 2), NORMAL mode, muted during startup */
+    for (uint32_t d = 0; d < 2U; d++) {
+        mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_PATH_CFG0(d), 0xE6U, (2U << 5));
+        /* PCM_RATE = 4 (48 kHz), PGA_MUTE = 1 (bit 4), CLK_EN = 1 (bit 5) */
+        mic_wr32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_PATH_CTL(d), (1U << 5) | (1U << 4) | 4U);
+        mic_wr32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_VOL_CTL(d), qcom_tx_macro_vol_reg(m->gain_db[d]));
+    }
+"""
+
+TX_HPF_NEW = """    /* Configure DEC0 & DEC1: AMIC (bit 7 = 0), HPF 150Hz (bits [6:5] = 2), NORMAL mode, muted during startup */
+    for (uint32_t d = 0; d < 2U; d++) {
+        mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_PATH_CFG0(d), 0xE6U, (2U << 5));
+        /* PCM_RATE = 4 (48 kHz), PGA_MUTE = 1 (bit 4), CLK_EN = 1 (bit 5) */
+        mic_wr32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_PATH_CTL(d), (1U << 5) | (1U << 4) | 4U);
+        mic_wr32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_VOL_CTL(d), qcom_tx_macro_vol_reg(m->gain_db[d]));
+    }
+
+    /* Commit the HPF cutoff (Linux tx_macro_tx_hpf_corner_freq_callback, AMIC path):
+     * CDC_TXn_TX_PATH_SEC2(n) = 0x0418 + 0x80*n; F_CHANGE=bit1, ZERO_GATE=bit0.
+     * Without this latch sequence the HPF value in CFG0 is not applied, so the
+     * 20-200 Hz microphone rumble/hum passes straight through. */
+    for (uint32_t d = 0; d < 2U; d++) {
+        mic_upd32(m, QMIC_REG_TX_MACRO, (0x0418U + 0x80U * d), 0x03U, 0x02U);
+        mic_upd32(m, QMIC_REG_TX_MACRO, (0x0418U + 0x80U * d), 0x03U, 0x01U);
+    }
+"""
+
 ADC_COMMENT_RE = re.compile(
     r"    /\* 2\. WCD9380 ADC1 \(AMIC1 Right\) & ADC4 \(AMIC5 Left\).*?\*/\n",
     re.S,
@@ -266,6 +293,15 @@ def patch(root: Path) -> bool:
     else:
         print(f"[patch] TX macro routing already SWR_MIC4/SWR_MIC9 in {c}")
 
+    # TX macro HPF latch: SEC2 F_CHANGE/ZERO_GATE sequence, missing upstream.
+    if "Commit the HPF cutoff" not in ct:
+        if TX_HPF_OLD not in ct:
+            raise SystemExit(f"TX HPF anchor not found in {c}")
+        ct = ct.replace(TX_HPF_OLD, TX_HPF_NEW, 1)
+        print(f"[patch] added TX macro HPF latch sequence in {c}")
+    else:
+        print(f"[patch] TX macro HPF latch already present in {c}")
+
     if GAIN_OLD in ct:
         ct = ct.replace(GAIN_OLD, GAIN_NEW, 1)
         print(f"[patch] matched stock Android ADC1/ADC4 volume on {c}")
@@ -306,8 +342,9 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.11.0",
         "DriverVer   = 12/16/2026,2.4.12.0",
         "DriverVer   = 12/16/2026,2.4.13.0",
+        "DriverVer   = 12/16/2026,2.4.14.0",
     )
-    new = "DriverVer   = 12/16/2026,2.4.14.0"
+    new = "DriverVer   = 12/16/2026,2.4.15.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -318,7 +355,7 @@ def patch(root: Path) -> bool:
         inf.write_text(it, encoding="utf-8", newline="\n")
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.14.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.15.0")
     return True
 
 
