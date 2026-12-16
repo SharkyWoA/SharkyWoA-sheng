@@ -45,7 +45,7 @@
 	url = https://github.com/SharkyWoA/SM8550Kit.git
 [submodule "uefi/UEFI-sheng"]
 	path = uefi/UEFI-sheng
-	url = https://github.com/SharkyWoA/UEFI-sheng.git
+	url = https://github.com/ZnCl2-Juenfy/UEFI-sheng.git
 [submodule "drivers/GptGuard"]
 	path = drivers/GptGuard
 	url = https://github.com/SharkyWoA/GptGuard.git
