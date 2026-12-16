@@ -15,8 +15,9 @@ SoundWire channels.  This script:
   * completes wcd938x_io_init() with the TX feedback, MICBIAS noise-filter,
     TX 3/4 test-block and HPH-surge writes from mainline wcd938x.c;
   * configures WCD938x slave data ports 1 (ADC1, channel 1) and 2 (ADC4,
-    channel 2) and the matching master DIN ports 2 (channel 1) and 3
-    (channel 2);
+    channel 2) and the matching physical master DIN ports 3 (channel 1, lane 1)
+    and 4 (channel 2, lane 2).  HyperOS logical SWRM_TX2/TX3 are master ports
+    3/4 on this hardware, not 2/3;
   * routes LPASS TX decimators 0/1 from SWR_MIC4 and SWR_MIC9 respectively;
   * adds the mandatory PCM_CNV stage to the AudioReach capture graph;
   * bumps QcomAudio.inf so Windows selects the new package.
@@ -59,7 +60,7 @@ INIT_BLOCK = """    /* Complete Linux wcd938x_io_init(): TX request feedback, MI
 
 """
 
-NEW_PORT_FUNC = r'''/* ---- SoundWire Bank Switch Helper (Master DIN DP2/DP3 + Slave DP1/DP2) ---- */
+NEW_PORT_FUNC = r'''/* ---- SoundWire Bank Switch Helper (Master DIN DP3/DP4 + Slave DP1/DP2) ---- */
 static int mic_swr_configure_ports_and_switch(QCOM_MIC_CTX *m, uint8_t enable) {
     uint8_t dev = m->wcd_dev_num;
     uint8_t next_bank = (uint8_t)(m->cur_bank ^ 1U);
@@ -69,20 +70,20 @@ static int mic_swr_configure_ports_and_switch(QCOM_MIC_CTX *m, uint8_t enable) {
      *   main mic  AMIC1/ADC1 -> ADC1 ChMap SWRM_TX2_CH1, TX SMIC MUX SWR_MIC4
      *   top  mic  AMIC5/ADC4 -> ADC4 ChMap SWRM_TX3_CH2, TX SMIC MUX SWR_MIC9
      * WCD938x slave ports: port1 = ADC1/2, port2 = ADC3/4.
-     * Master DIN ports: port2 receives ADC1 on channel 1, port3 receives ADC4 on channel 2.
+     * HyperOS logical SWRM_TX2/TX3 map to physical master DIN ports 3/4, so
+     * master port 3 receives ADC1 on channel 1 and port 4 receives ADC4 on channel 2.
      */
     const uint8_t  si   = 1U;
     const uint8_t  off1 = 0U;
     const uint8_t  off2 = 0U;
-    const uint8_t  lane = 2U;
 
     /* 1. Prepare next bank frame shape on master (qcom_swrm_pre_bank_switch) */
     mic_upd32(m, QMIC_REG_SWR_TX, SWRM_MCP_FRAME_CTRL_BANK_ADDR(next_bank), 0xFFU, SWRM_FRAME_50X16);
 
-    /* 2. Master DIN Port 2 (ADC1 channel 1) and Port 3 (ADC4 channel 2) on next_bank */
-    static const struct { uint8_t port; uint8_t ch_mask; } kMasterPorts[2] = {
-        { 2U, 0x01U },
-        { 3U, 0x02U },
+    /* 2. Master DIN Port 3 (ADC1 channel 1, lane 1) and Port 4 (ADC4 channel 2, lane 2) */
+    static const struct { uint8_t port; uint8_t ch_mask; uint8_t lane; } kMasterPorts[2] = {
+        { 3U, 0x01U, 1U },
+        { 4U, 0x02U, 2U },
     };
     for (uint32_t i = 0; i < 2U; i++) {
         uint8_t mp = kMasterPorts[i].port;
@@ -91,14 +92,14 @@ static int mic_swr_configure_ports_and_switch(QCOM_MIC_CTX *m, uint8_t enable) {
         uint32_t pctrl = ((uint32_t)off1 << 8) | ((uint32_t)off2 << 16) | (uint32_t)si;
         if (enable) pctrl |= ((uint32_t)cm << 24);
         mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_CTRL_BANK(mp, next_bank), pctrl);
-        mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_CTRL_2_BANK(mp, next_bank), lane);
+        mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_CTRL_2_BANK(mp, next_bank), kMasterPorts[i].lane);
         mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_HCTRL_BANK(mp, next_bank), 0xF0U);
     }
 
-    /* 3. WCD938x Slave TX Port 1 (ADC1 channel 1) and Port 2 (ADC4 channel 2) on next_bank */
-    static const struct { uint8_t port; uint8_t ch_mask; } kSlavePorts[2] = {
-        { 1U /* WCD938X_ADC_1_2_PORT */, 0x01U },
-        { 2U /* WCD938X_ADC_3_4_PORT */, 0x02U },
+    /* 3. WCD938x Slave TX Port 1 (ADC1 channel 1, lane 1) and Port 2 (ADC4 channel 2, lane 2) */
+    static const struct { uint8_t port; uint8_t ch_mask; uint8_t lane; } kSlavePorts[2] = {
+        { 1U /* WCD938X_ADC_1_2_PORT */, 0x01U, 1U },
+        { 2U /* WCD938X_ADC_3_4_PORT */, 0x02U, 2U },
     };
     for (uint32_t i = 0; i < 2U; i++) {
         uint8_t sp = kSlavePorts[i].port;
@@ -110,7 +111,7 @@ static int mic_swr_configure_ports_and_switch(QCOM_MIC_CTX *m, uint8_t enable) {
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_OFFSETCTRL1(sp, next_bank), off1);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_OFFSETCTRL2(sp, next_bank), off2);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_HCTRL(sp, next_bank), 0x0FU /* (hstart=0 << 4) | hstop=0xF */);
-        (void)qcom_mic_swr_write(m, dev, SDW_DPN_LANECTRL(sp, next_bank), lane);
+        (void)qcom_mic_swr_write(m, dev, SDW_DPN_LANECTRL(sp, next_bank), kSlavePorts[i].lane);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_CHANNELEN(sp, next_bank), cm);
     }
 
@@ -137,8 +138,8 @@ OLD_ROUTING_RE = re.compile(
 )
 
 NEW_ROUTING = r'''    /* 4. LPASS TX Macro (0x06AE0000) Decimator 0 & 1:
-     *    DEC0 (channel 0) <- SWR_MIC4 (master port2 ch1 = ADC1 / AMIC1 main mic)
-     *    DEC1 (channel 1) <- SWR_MIC9 (master port3 ch2 = ADC4 / AMIC5 top mic)
+     *    DEC0 (channel 0) <- SWR_MIC4 (master port3 ch1 = ADC1 / AMIC1 main mic)
+     *    DEC1 (channel 1) <- SWR_MIC9 (master port4 ch2 = ADC4 / AMIC5 top mic)
      *    CFG1=1 selects SWR_MIC; CFG0 is the SWR_MICn input index (SWR_MIC4=5, SWR_MIC9=10).
      */
     mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG1(0U), 0x03U, 0x01U);
@@ -153,8 +154,8 @@ ADC_COMMENT_RE = re.compile(
 )
 
 NEW_ADC_COMMENT = r'''    /* 2. WCD9380 ADC1 (AMIC1 main) & ADC4 (AMIC5 top), matching stock sheng Android audio:
-     *    ADC1 -> slave port1 channel1 (master DIN port2 channel1, SWR_MIC4)
-     *    ADC4 -> slave port2 channel2 (master DIN port3 channel2, SWR_MIC9)
+     *    ADC1 -> slave port1 channel1 (master DIN port3 channel1, SWR_MIC4)
+     *    ADC4 -> slave port2 channel2 (master DIN port4 channel2, SWR_MIC9)
      */
 '''
 
@@ -277,8 +278,9 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.9.0",
         "DriverVer   = 12/16/2026,2.4.10.0",
         "DriverVer   = 12/16/2026,2.4.11.0",
+        "DriverVer   = 12/16/2026,2.4.12.0",
     )
-    new = "DriverVer   = 12/16/2026,2.4.12.0"
+    new = "DriverVer   = 12/16/2026,2.4.13.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -289,7 +291,7 @@ def patch(root: Path) -> bool:
         inf.write_text(it, encoding="utf-8", newline="\n")
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.12.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.13.0")
     return True
 
 
