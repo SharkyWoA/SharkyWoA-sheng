@@ -208,8 +208,16 @@ GAIN_OLD = """    /* Analog PGA gain: +12 dB (reg val 4, 3 dB/step -> +12 dB cle
 """
 
 GAIN_NEW = """    /* Analog PGA gain: stock sheng Android sets ADC1/ADC4 Volume = 5. */
-    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH1, 0x1FU, 5U);
-    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH4, 0x1FU, 5U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH1, 0x1FU, 8U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH4, 0x1FU, 8U);
+"""
+
+ADC_MODE_NORMAL = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_0_1, 0xFFU, 0x03U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_2_3, 0xFFU, 0x30U);
+"""
+
+ADC_MODE_HIFI = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_0_1, 0xFFU, 0x01U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_2_3, 0xFFU, 0x10U);
 """
 
 # (old, new) replacements for qcom_aud_hw.c
@@ -232,7 +240,19 @@ AUD_HW_PATCHES = [
     ),
     (
         "    /* Configure PCM_ENC output format (48kHz 16-bit 2ch interleaved) & RD_SH_MEM_EP cfg */\n    uint8_t pfmt[96]; RtlZeroMemory(pfmt, sizeof(pfmt));\n    k = 16U;\n    k = PutU32(pfmt, k, MIID_CAP_PCM_ENC); k = PutU32(pfmt, k, PARAM_ID_PCM_OUTPUT_FORMAT_CFG);\n    k = PutU32(pfmt, k, 32U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 1U); k = PutU32(pfmt, k, MEDIA_FMT_ID_PCM); k = PutU32(pfmt, k, 20U);\n    k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 1U); k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 15U);\n    k = PutU16(pfmt, k, 1U);  k = PutU16(pfmt, k, 1U /* PCM_INTERLEAVED */); k = PutU16(pfmt, k, 0U); k = PutU16(pfmt, k, 2U);\n    pfmt[k++] = 1U; pfmt[k++] = 2U; k += 2U;\n\n    k = PutU32(pfmt, k, MIID_CAP_RD_SHMEM); k = PutU32(pfmt, k, AR_PARAM_ID_RD_SH_MEM_CFG);\n    k = PutU32(pfmt, k, 8U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 1U /* num_frames_per_buffer */);\n    k = PutU32(pfmt, k, 0U /* metadata_control_flags */);\n    PutU32(pfmt, 12U, k - 16U);\n    if (!GprSendSync(g, APM_MODULE_INSTANCE_ID, CLIENT_GPR_PORT, 0x33U, APM_CMD_SET_CFG, pfmt, k, 0U)) {\n        QcomAudLogFmt(\"[MIC] AR PCM_ENC/RD_SHMEM SET_CFG failed\\r\\n\");\n        return FALSE;\n    }",
-        "    /* Configure PCM_CNV + PCM_ENC output formats (48kHz 16-bit 2ch interleaved) & RD_SH_MEM_EP cfg */\n    uint8_t pfmt[160]; RtlZeroMemory(pfmt, sizeof(pfmt));\n    k = 16U;\n    static const uint32_t fmtMiids[2] = { MIID_CAP_PCM_CNV, MIID_CAP_PCM_ENC };\n    for (int i = 0; i < 2; i++) {\n        k = PutU32(pfmt, k, fmtMiids[i]); k = PutU32(pfmt, k, PARAM_ID_PCM_OUTPUT_FORMAT_CFG);\n        k = PutU32(pfmt, k, 32U); k = PutU32(pfmt, k, 0U);\n        k = PutU32(pfmt, k, 1U); k = PutU32(pfmt, k, MEDIA_FMT_ID_PCM); k = PutU32(pfmt, k, 20U);\n        k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 1U); k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 15U);\n        k = PutU16(pfmt, k, 1U);  k = PutU16(pfmt, k, 1U /* PCM_INTERLEAVED */); k = PutU16(pfmt, k, 0U); k = PutU16(pfmt, k, 2U);\n        pfmt[k++] = 1U; pfmt[k++] = 2U; k += 2U;\n    }\n\n    k = PutU32(pfmt, k, MIID_CAP_RD_SHMEM); k = PutU32(pfmt, k, AR_PARAM_ID_RD_SH_MEM_CFG);\n    k = PutU32(pfmt, k, 8U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 1U /* num_frames_per_buffer */);\n    k = PutU32(pfmt, k, 0U /* metadata_control_flags */);\n    PutU32(pfmt, 12U, k - 16U);\n    if (!GprSendSync(g, APM_MODULE_INSTANCE_ID, CLIENT_GPR_PORT, 0x33U, APM_CMD_SET_CFG, pfmt, k, 0U)) {\n        QcomAudLogFmt(\"[MIC] AR PCM_CNV/PCM_ENC/RD_SHMEM SET_CFG failed\\r\\n\");\n        return FALSE;\n    }",
+        "    /* Configure PCM_CNV + PCM_ENC output formats (48kHz 16-bit 2ch interleaved) & RD_SH_MEM_EP cfg */\n    uint8_t pfmt[160]; RtlZeroMemory(pfmt, sizeof(pfmt));\n    k = 16U;\n    static const uint32_t fmtMiids[2] = { MIID_CAP_PCM_CNV, MIID_CAP_PCM_ENC };\n    for (int i = 0; i < 2; i++) {\n        k = PutU32(pfmt, k, fmtMiids[i]); k = PutU32(pfmt, k, PARAM_ID_PCM_OUTPUT_FORMAT_CFG);\n        k = PutU32(pfmt, k, 32U); k = PutU32(pfmt, k, 0U);\n        k = PutU32(pfmt, k, 1U); k = PutU32(pfmt, k, MEDIA_FMT_ID_PCM); k = PutU32(pfmt, k, 20U);\n        k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 1U); k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 15U);\n        k = PutU16(pfmt, k, 1U);  k = PutU16(pfmt, k, 1U /* PCM_INTERLEAVED */); k = PutU16(pfmt, k, 0U); k = PutU16(pfmt, k, 2U);\n        pfmt[k++] = 1U; pfmt[k++] = 2U; k += 2U;\n    }\n\n    k = PutU32(pfmt, k, MIID_CAP_RD_SHMEM); k = PutU32(pfmt, k, AR_PARAM_ID_RD_SH_MEM_CFG);\n    k = PutU32(pfmt, k, 8U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 480U /* num_frames_per_buffer = 10ms @ 48kHz */);\n    k = PutU32(pfmt, k, 0U /* metadata_control_flags */);\n    PutU32(pfmt, 12U, k - 16U);\n    if (!GprSendSync(g, APM_MODULE_INSTANCE_ID, CLIENT_GPR_PORT, 0x33U, APM_CMD_SET_CFG, pfmt, k, 0U)) {\n        QcomAudLogFmt(\"[MIC] AR PCM_CNV/PCM_ENC/RD_SHMEM SET_CFG failed\\r\\n\");\n        return FALSE;\n    }",
+    ),
+    (
+        "        uint32_t doneOk = 0U, nonZero = 0U;",
+        "        uint32_t doneOk = 0U, nonZero = 0U;\n        uint32_t minSz = 0xFFFFFFFFU, maxSz = 0U;",
+    ),
+    (
+        "                if (dataOff + dataSz > slotSz) dataSz = slotSz - dataOff;",
+        "                if (dataOff + dataSz > slotSz) dataSz = slotSz - dataOff;\n                if (dataSz < minSz) minSz = dataSz;\n                if (dataSz > maxSz) maxSz = dataSz;",
+    ),
+    (
+        "        QcomAudLogFmt(\"[MIC] Capture pump stopped (rd_done_ok=%u rd_err=%u bytes=%lld peak=%d nonzero=%u)\\r\\n\",\n                      doneOk, Hw->Glink.rd_done_err_cnt, Hw->CapWriteBytes, peakAbs, nonZero);",
+        "        QcomAudLogFmt(\"[MIC] Capture pump stopped (rd_done_ok=%u rd_err=%u bytes=%lld peak=%d nonzero=%u minSz=%u maxSz=%u)\\r\\n\",\n                      doneOk, Hw->Glink.rd_done_err_cnt, Hw->CapWriteBytes, peakAbs, nonZero, minSz, maxSz);",
     ),
 ]
 
@@ -308,6 +328,15 @@ def patch(root: Path) -> bool:
     elif GAIN_NEW not in ct:
         raise SystemExit(f"ADC gain anchor not found in {c}")
 
+    # ADC operating mode: NORMAL -> HIFI (WCD938X_ADC_MODE_VAL_HIFI = 0x01).
+    if "DIGITAL_CDC_TX_ANA_MODE_0_1, 0xFFU, 0x01U" not in ct:
+        if ADC_MODE_NORMAL not in ct:
+            raise SystemExit(f"ADC mode anchor not found in {c}")
+        ct = ct.replace(ADC_MODE_NORMAL, ADC_MODE_HIFI, 1)
+        print(f"[patch] switched ADC1/ADC4 to HIFI mode in {c}")
+    else:
+        print(f"[patch] ADC1/ADC4 already in HIFI mode in {c}")
+
     if "ADC1 -> slave port1 channel1" not in ct:
         ct, n = ADC_COMMENT_RE.subn(NEW_ADC_COMMENT, ct, count=1)
         if n != 1:
@@ -343,8 +372,10 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.12.0",
         "DriverVer   = 12/16/2026,2.4.13.0",
         "DriverVer   = 12/16/2026,2.4.14.0",
+        "DriverVer   = 12/16/2026,2.4.15.0",
+        "DriverVer   = 12/16/2026,2.4.16.0",
     )
-    new = "DriverVer   = 12/16/2026,2.4.15.0"
+    new = "DriverVer   = 12/16/2026,2.4.17.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -355,7 +386,7 @@ def patch(root: Path) -> bool:
         inf.write_text(it, encoding="utf-8", newline="\n")
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.15.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.17.0")
     return True
 
 
