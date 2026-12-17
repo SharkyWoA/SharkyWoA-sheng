@@ -104,7 +104,7 @@ static int mic_swr_configure_ports_and_switch(QCOM_MIC_CTX *m, uint8_t enable) {
     for (uint32_t i = 0; i < 2U; i++) {
         uint8_t mp = kMasterPorts[i].port;
         uint8_t cm = enable ? kMasterPorts[i].ch_mask : 0x00U;
-        mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_BLOCK_CTRL_1(mp), 0U /* bps - 1 = 0 */);
+        mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_BLOCK_CTRL_1(mp), 15U /* bps - 1 = 15 (16-bit) */);
         uint32_t pctrl = ((uint32_t)off1 << 8) | ((uint32_t)off2 << 16) | (uint32_t)si;
         if (enable) pctrl |= ((uint32_t)cm << 24);
         mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_CTRL_BANK(mp, next_bank), pctrl);
@@ -121,7 +121,7 @@ static int mic_swr_configure_ports_and_switch(QCOM_MIC_CTX *m, uint8_t enable) {
         uint8_t sp = kSlavePorts[i].port;
         uint8_t cm = enable ? kSlavePorts[i].ch_mask : 0x00U;
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_PORTCTRL(sp), 0x00U /* ISOCH + NORMAL */);
-        (void)qcom_mic_swr_write(m, dev, SDW_DPN_BLOCKCTRL1(sp), 0x00U /* bps - 1 = 0 */);
+        (void)qcom_mic_swr_write(m, dev, SDW_DPN_BLOCKCTRL1(sp), 0x0FU /* bps - 1 = 15 (16-bit) */);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_SAMPLECTRL1(sp, next_bank), si);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_SAMPLECTRL2(sp, next_bank), 0x00U);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_OFFSETCTRL1(sp, next_bank), off1);
@@ -216,9 +216,8 @@ ADC_MODE_NORMAL = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_T
     (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_2_3, 0xFFU, 0x30U);
 """
 
-ADC_MODE_HIFI = """    /* Test: ADC mode NORMAL (0x03/0x30) instead of HIFI (0x01/0x10). */
-    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_0_1, 0xFFU, 0x03U);
-    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_2_3, 0xFFU, 0x30U);
+ADC_MODE_HIFI = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_0_1, 0xFFU, 0x01U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_2_3, 0xFFU, 0x10U);
 """
 
 # (old, new) replacements for qcom_aud_hw.c
