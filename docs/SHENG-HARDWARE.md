@@ -10,10 +10,21 @@
 
 重启后查看 `Get-ShengHardware.ps1 -Json` 的以下结果。独立包的 `before-cppc.json` 记录刷入前状态。
 
-- `CpuFrequency.ShengCppcTablePresent` 表示 Windows 是否枚举到了该表，缺少 SSDT 清单时为空。
+- `CpuFrequency.SsdtCount` 是 Windows 枚举到的 SSDT 总数。注册表可能只列出第一张表。`ShengCppcTablePresent` 为空时无法确认表的身份。
+- `CpuFrequency.CppcDisabledCpus` 列出本次启动事件 54 报告的组号和核心编号。空列表只表示未读到对应事件。
 - `CpuFrequency.BootPerformance` 记录本次启动事件 55 中的各核数据。`Implementation` 全为 0 表示 Windows 未报告性能管理实现。事件中的标称数值可能在所有核心上相同。
 - `CpuFrequency.PpmMaxMHz[7]` 与 `Processor.MaxClockSpeed` 可分别核对 CPU 7 和 WMI 的最高频率。另看任务管理器的基准速度。如果 Windows 枚举到新表后仍显示约 2925 MHz，请检查事件 55 中的性能管理实现。
 - 这些读数不能证明实际运行在 3187 MHz，`PrimeRequestMaxMHz` 也只是短时间内驱动请求的最高值。
+
+### 首次试验和格式修正
+
+在 12 GB 实机启动 `1d2bc6a` 后，Windows 枚举到两张 SSDT，8 个核心均记录事件 54，提示固件问题导致 CPPC 被禁用。CPU 7 和 WMI 均报告 2922 MHz。`421d750` 把 `_CPC` 第 13 项（Counter Wraparound Time）从整数 0 改为全零的寄存器描述符，以符合本机 Windows FxPPM 的解析要求。构建会检查 8 个包中每一项的类型。需要重启确认事件 54 是否消失、性能管理是否生效、Windows 基准速度是否改变。`before-cppc-v2.json` 为第一次试验后的对照数据。
+
+### 合并版的内存通道与 GPU 读数
+
+`9f12d70` 在上述 CPU 修正基础上，针对 SMEM 603 v7 识别到的四通道配置，增加 4 条 SMBIOS Type 37 记录。每条通道引用同一个板载 Type 17 设备，按每通道一个负载建模。总容量和设备数不变。`Channel records` 统计实际关联成功的记录，`Channel #` 可来自 SMEM。第三方工具可能只识别特定内存控制器，仍有可能留空。
+
+Adreno 740 使用系统内存。独立显卡驱动 2.19.7.0 向 Windows 固定报告 3200 MHz 和 51.2 GB/s，无法据此确认 1600 MHz 的实际时钟。`adreno740-ci.yml` 在构建 2.19.8.0 时应用 `scripts/adreno740-shared-memory.patch`。驱动在添加设备时读取单个 64 位 LPDDR5 设备的 SMBIOS 配置速率，按每周期传输两次估算 WCK 上限，按每次传输 8 字节计算理论带宽。若固件填写估算的 8448 MT/s，结果为 4224 MHz 和 67.584 GB/s。实时频率和超频字段无可靠数据，返回 0 表示未提供，应用可能显示空白。刷入 UEFI 不会自动更新 GPU 驱动。
 
 ## 旧版启动请求测试
 

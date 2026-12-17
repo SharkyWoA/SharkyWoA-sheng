@@ -6,7 +6,8 @@ function Get-ShengCpuInventory {
     # Windows power data, firmware rating and requested EPSS votes are distinct.
     $data = [ordered]@{
         SmbiosMaxMHz = $null
-        ShengCppcTablePresent = $null; BootPerformance = @()
+        ShengCppcTablePresent = $null; SsdtCount = $null; BootPerformance = @()
+        CppcDisabledCpus = @()
         PpmMaxMHz = @(); PpmCurrentMHz = @(); PpmLimitMHz = @()
         PrimeRequestMinMHz = $null; PrimeRequestMaxMHz = $null
         PrimeUserCapMHz = $null; SampleCount = 0; Notes = @()
@@ -30,7 +31,21 @@ namespace Sheng {
         [DllImport("kernel32.dll", SetLastError=true)]
         static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr input, uint size, [Out] uint[] output, uint length, out uint used, IntPtr ov);
 
-        public static int MaxMHz() {
+        [DllImport("kernel32.dll", SetLastError=true)]
+        static extern uint EnumSystemFirmwareTables(uint provider, [Out] byte[] bytes, uint size);
+        public static int CountSsdts() {
+            const uint acpi = 0x41435049;
+            uint n = EnumSystemFirmwareTables(acpi, null, 0);
+            if (n == 0 || n > 65536 || n%4 != 0) throw new InvalidOperationException("ACPI inventory unavailable");
+            byte[] tables = new byte[n];
+            if (EnumSystemFirmwareTables(acpi, tables, n) != n) throw new InvalidOperationException("ACPI inventory changed");
+            int count = 0;
+            for (int i = 0; i < n; i += 4) if (BitConverter.ToUInt32(tables, i) == 0x54445353) count++;
+            return count;
+        }
+        public static int MaxMHz(out int channels) {
+            int mhz = 0, device = -1, linked = -1;
+            channels = 0;
             const uint rsmb = 0x52534d42;
             uint n = GetSystemFirmwareTable(rsmb, 0, null, 0);
             if (n < 8 || n > 16777216) throw new InvalidOperationException("Invalid RSMB size");
@@ -40,12 +55,19 @@ namespace Sheng {
             for (int i=8; i+4<=b.Length && b[i]!=127;) {
                 int len=b[i+1];
                 if (len<4 || i+len>b.Length) break;
-                if (b[i]==4 && len>=22) return BitConverter.ToUInt16(b,i+20);
+                if (b[i]==4 && len>=22 && mhz==0) mhz = BitConverter.ToUInt16(b,i+20);
+                if (b[i]==17) device = device == -1 ? BitConverter.ToUInt16(b,i+2) : -2;
+                if (b[i]==37 && len==10 && b[i+6]==1) {
+                    int handle = BitConverter.ToUInt16(b,i+8);
+                    linked = linked == -1 || linked == handle ? handle : -2;
+                    channels++;
+                }
                 i+=len;
                 while (i+1<b.Length && (b[i]!=0 || b[i+1]!=0)) i++;
                 i+=2;
             }
-            return 0;
+            if (device < 0 || device != linked) channels = 0;
+            return mhz;
         }
         public static uint[] Power() {
             uint n=GetActiveProcessorCount(0xffff);
@@ -76,7 +98,9 @@ namespace Sheng {
         }
     } catch { $data.Notes += $_.Exception.GetBaseException().Message; return [pscustomobject]$data }
     try {
-        $max = [Sheng.CpuReader]::MaxMHz()
+        $linked = 0
+        $max = [Sheng.CpuReader]::MaxMHz([ref]$linked)
+        $data.LinkedMemoryChannels = $linked
         if ($max) { $data.SmbiosMaxMHz = $max } else { $data.Notes += 'SMBIOS Type 4 maximum unavailable' }
     } catch { $data.Notes += "SMBIOS: $($_.Exception.GetBaseException().Message)" }
     try {
@@ -87,26 +111,31 @@ namespace Sheng {
             $data.PpmLimitMHz += $rows[$i+3]
         }
     } catch { $data.Notes += "PPM: $($_.Exception.GetBaseException().Message)" }
-    # The firmware API can return only the first SSDT. Look for our OEM
-    # table ID among all SSDTs enumerated by the kernel instead.
+    # EnumSystemFirmwareTables lists duplicate signatures, but the registry
+    # and GetSystemFirmwareTable may expose just the first SSDT on ARM64.
     try {
-        $ssdt = 'HKLM:\HARDWARE\ACPI\SSDT'
-        if (Test-Path -LiteralPath $ssdt -ErrorAction Stop) {
-            $data.ShengCppcTablePresent = Test-Path -LiteralPath "$ssdt\XIAOMI\SHNGCPPC" -ErrorAction Stop
+        $data.SsdtCount = [Sheng.CpuReader]::CountSsdts()
+        if (Test-Path -LiteralPath 'HKLM:\HARDWARE\ACPI\SSDT\XIAOMI\SHNGCPPC' -ErrorAction Stop) {
+            $data.ShengCppcTablePresent = $true
+        } elseif ($data.SsdtCount -eq 0 -or ($data.SsdtCount -eq 1 -and
+            (Test-Path -LiteralPath 'HKLM:\HARDWARE\ACPI\SSDT\XIAOMI\SHENGWIN'))) {
+            $data.ShengCppcTablePresent = $false
         }
     } catch { $data.Notes += 'ACPI SSDT inventory unavailable' }
     # Event 55 is emitted during kernel startup, slightly before LastBootUpTime.
     $data.PerformanceImplementation = @()
     try {
         $boot = (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime
-        $filter = @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Processor-Power'; Id=55; StartTime=$boot.AddMinutes(-1)}
-        $events = Get-WinEvent -FilterHashtable $filter -MaxEvents 8 -ErrorAction Stop
+        $filter = @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Processor-Power'; Id=54,55; StartTime=$boot.AddMinutes(-1)}
+        $events = Get-WinEvent -FilterHashtable $filter -MaxEvents 16 -ErrorAction Stop
         $data.BootPerformance = @($events | ForEach-Object {
             $values = @{}
             foreach ($field in ([xml]$_.ToXml()).Event.EventData.Data) {
                 $values[$field.Name] = $field.'#text'
             }
-            if ($values.ContainsKey('Number') -and $values.ContainsKey('PerformanceImplementation')) {
+            if ($_.Id -eq 54 -and $values.ContainsKey('Number')) {
+                $data.CppcDisabledCpus += ('{0}/{1}' -f $values.Group,$values.Number)
+            } elseif ($_.Id -eq 55 -and $values.ContainsKey('Number') -and $values.ContainsKey('PerformanceImplementation')) {
                 [pscustomobject]@{
                     Group = [int]$values.Group
                     Number = [int]$values.Number
@@ -115,8 +144,9 @@ namespace Sheng {
                 }
             }
         } | Sort-Object Group,Number)
+        $data.CppcDisabledCpus = @($data.CppcDisabledCpus | Sort-Object -Unique)
         $data.PerformanceImplementation = @($data.BootPerformance | Select-Object -ExpandProperty Implementation | Sort-Object -Unique)
-    } catch { $data.Notes += 'Kernel-Processor-Power event 55 unavailable' }
+    } catch { $data.Notes += 'Kernel-Processor-Power events 54/55 unavailable' }
     $handle = $null
     try {
         $handle = [Sheng.CpuReader]::OpenPerf()
@@ -166,7 +196,7 @@ namespace Sheng.Inventory {
         public sealed class Info {
             public string Name, WddmVersion;
             public long DedicatedVideoBytes, DedicatedSystemBytes, SharedSystemBytes;
-            public long? DriverNodeHz, DriverNodeMaxHz;
+            public long? DriverNodeHz, DriverNodeMaxHz, ReportedMemoryHz, ReportedMaxMemoryHz, ReportedPeakBytesPerSec;
             public bool? RenderSupported, DisplaySupported, SoftwareDevice;
         }
         public static Info Read() {
@@ -177,7 +207,7 @@ namespace Sheng.Inventory {
                 if (D3DKMTOpenAdapterFromGdiDisplayName(ref a) != 0) return null;
                 Query q = new Query { Handle = a.Handle, Type = 3, Size = 24 }; // GETSEGMENTSIZE
                 try {
-                    q.Buffer = Marshal.AllocHGlobal(56); // Largest query is D3DKMT_NODE_PERFDATA.
+                    q.Buffer = Marshal.AllocHGlobal(64); // Largest query is D3DKMT_ADAPTER_PERFDATA.
                     if (D3DKMTQueryAdapterInfo(ref q) != 0) return null;
                     Info r = new Info { Name = d.Description, DedicatedVideoBytes = Marshal.ReadInt64(q.Buffer),
                         DedicatedSystemBytes = Marshal.ReadInt64(q.Buffer, 8), SharedSystemBytes = Marshal.ReadInt64(q.Buffer, 16) };
@@ -195,7 +225,7 @@ namespace Sheng.Inventory {
                         if (v >= 1000) r.WddmVersion = (v / 1000) + "." + (v % 1000 / 100);
                     }
                     // Node zero, physical adapter zero. sheng's KMD returns its last
-                    // requested frequency. Avoid the fixed ADAPTERPERFDATA RAM clock.
+                    // requested frequency. Report memory fields separately from live telemetry.
                     if (r.WddmVersion != null && d.Description.IndexOf("Adreno 740", StringComparison.OrdinalIgnoreCase) >= 0) {
                         q.Type = 61; // KMTQAITYPE_NODEPERFDATA, WDDM 2.4+
                         q.Size = 56;
@@ -204,6 +234,19 @@ namespace Sheng.Inventory {
                             long hz = Marshal.ReadInt64(q.Buffer, 8), max = Marshal.ReadInt64(q.Buffer, 16);
                             if (max > 0) r.DriverNodeMaxHz = max;
                             if (hz > 0 && (max <= 0 || hz <= max)) r.DriverNodeHz = hz;
+                        }
+                        q.Type = 62; q.Size = 64; // ADAPTERPERFDATA
+                        for (int off = 0; off < q.Size; off += 8) Marshal.WriteInt64(q.Buffer, off, 0);
+                        if (D3DKMTQueryAdapterInfo(ref q) == 0) {
+                            long hz = Marshal.ReadInt64(q.Buffer, 8), max = Marshal.ReadInt64(q.Buffer, 16);
+                            if (hz > 0) r.ReportedMemoryHz = hz;
+                            if (max > 0) r.ReportedMaxMemoryHz = max;
+                        }
+                        q.Type = 63; q.Size = 40; // ADAPTERPERFDATA_CAPS
+                        for (int off = 0; off < q.Size; off += 8) Marshal.WriteInt64(q.Buffer, off, 0);
+                        if (D3DKMTQueryAdapterInfo(ref q) == 0) {
+                            long peak = Marshal.ReadInt64(q.Buffer, 8);
+                            if (peak > 0) r.ReportedPeakBytesPerSec = peak;
                         }
                     }
                     return r;
@@ -275,6 +318,12 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     if ($null -ne $freq.ShengCppcTablePresent) {
         New-Field CPU 'Sheng CPPC table' $freq.ShengCppcTablePresent 'Windows ACPI inventory, SHNGCPPC'
     }
+    if ($null -ne $freq.SsdtCount) {
+        New-Field CPU 'SSDT count' $freq.SsdtCount 'ACPI firmware tables, including duplicate signatures'
+    }
+    if ($freq.CppcDisabledCpus.Count) {
+        New-Field CPU 'CPPC disabled' ($freq.CppcDisabledCpus -join ', ') 'Kernel-Processor-Power event 54, group/CPU'
+    }
     if ($freq.PpmMaxMHz.Count -eq 8) {
         New-Field CPU 'Prime PPM maximum' "$($freq.PpmMaxMHz[7]) MHz" 'ProcessorInformation, CPU 7'
     }
@@ -288,6 +337,9 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     $vendor = Read-Label $ram.Manufacturer
     $part = Read-Label $ram.PartNumber
     $type = Read-Label $ram.BankLabel
+    if ($null -ne $freq.LinkedMemoryChannels) {
+        New-Field Memory 'Channel records' $freq.LinkedMemoryChannels 'SMBIOS Type 37 linked to the single Type 17 device'
+    }
     $channels = $probe.ReportedChannels
     if ($probe.DeviceType -in 8,9 -and $channels -ge 1 -and $channels -le 8) {
         New-Field Memory 'Channel #' $channels 'SMEM 603 v7'
@@ -342,6 +394,9 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     New-Field GPU 'GPU clock request' $request 'WDDM node 0, driver target'
     New-Field GPU 'Memory Size' $(if ($null -ne $gpu.DedicatedVideoBytes) { "$($gpu.DedicatedVideoBytes / 1MB) MiB dedicated" }) 'WDDM dedicated video memory'
     New-Field GPU 'Shared memory limit' $(if ($null -ne $gpu.SharedSystemBytes) { "$([math]::Round($gpu.SharedSystemBytes / 1GB, 2)) GiB" }) 'WDDM shared system memory limit'
+    New-Field GPU 'Reported RAM clock' $(if ($gpu.ReportedMemoryHz) { "$($gpu.ReportedMemoryHz / 1000000) MHz" }) 'WDDM, fixed on older drivers'
+    New-Field GPU 'Reported RAM maximum' $(if ($gpu.ReportedMaxMemoryHz) { "$($gpu.ReportedMaxMemoryHz / 1000000) MHz" }) 'WDDM, firmware estimate on 2.19.8'
+    New-Field GPU 'Reported peak bandwidth' $(if ($gpu.ReportedPeakBytesPerSec) { "$($gpu.ReportedPeakBytesPerSec / 1000000000) GB/s" }) 'WDDM, theoretical'
     New-Field GPU 'Memory Type' $type 'Shared system RAM, platform label'
     New-Field GPU 'Memory Vendor' $vendor 'Shared system RAM manufacturer'
     New-Field GPU 'Memory Bus Width' $(if ($ram.DataWidth -gt 0 -and $ram.DataWidth -lt 65535) { "$($ram.DataWidth) bit" }) 'System RAM data width, SMBIOS Type 17'

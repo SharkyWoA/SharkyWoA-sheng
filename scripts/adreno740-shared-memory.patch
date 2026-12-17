@@ -1,0 +1,176 @@
+diff --git a/Adreno740.inf b/Adreno740.inf
+index d12c10c..038e022 100644
+--- a/Adreno740.inf
++++ b/Adreno740.inf
+@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
+ Class=Display
+ ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
+ Provider=%Provider%
+-DriverVer   = 12/15/2026,2.19.4.0
++DriverVer   = 12/18/2026,2.19.8.0
+ CatalogFile=Adreno740.cat
+ PnpLockdown=1
+
+diff --git a/src/a740_memory.h b/src/a740_memory.h
+new file mode 100644
+index 0000000..8fa9759
+--- /dev/null
++++ b/src/a740_memory.h
+@@ -0,0 +1,24 @@
++// Read the configured DDR rate of sheng's single 64-bit LPDDR5 device.
++// RSMB contains an 8-byte RawSMBIOSData header and string-terminated records.
++#pragma once
++static unsigned A740ConfiguredMTs(const unsigned char *raw, unsigned size)
++{
++    unsigned pos = 8, rate = 0;
++    if (!raw || size < 8 || size > 65536 ||
++        (unsigned)(raw[4] | (raw[5] << 8)) != size - 8 || raw[6] || raw[7]) return 0;
++    while (size - pos >= 4) {
++        const unsigned char *p = raw + pos;
++        unsigned len = p[1];
++        if (len < 4 || len > size - pos) return 0;
++        pos += len;
++        while (size - pos >= 2 && (raw[pos] || raw[pos+1])) ++pos;
++        if (size - pos < 2) return 0;
++        pos += 2;
++        if (p[0] == 127) return rate;
++        if (p[0] != 17) continue;
++        if (rate || len < 34 || p[10] != 64 || p[11] || p[18] != 0x23) return 0;
++        rate = p[32] | (p[33] << 8);
++        if (rate < 400 || rate > 8533 || rate > (unsigned)(p[21] | (p[22] << 8))) return 0;
++    }
++    return 0;
++}
+diff --git a/src/adreno740.h b/src/adreno740.h
+index c950641..a9e89c8 100644
+--- a/src/adreno740.h
++++ b/src/adreno740.h
+@@ -198,6 +198,7 @@ typedef struct _A740_ADAPTER {
+     PDEVICE_OBJECT    Pdo;
+     DXGKRNL_INTERFACE Dxgk;
+     BOOLEAN           Started;
++    ULONG             SharedRamMTs;
+     ULONG             LastSubmittedFence[A740_NUM_NODES];
+     ULONG             LastCompletedFence[A740_NUM_NODES];
+ } A740_ADAPTER;
+diff --git a/src/adreno740.rc b/src/adreno740.rc
+index 470f12e..9d70ef9 100644
+--- a/src/adreno740.rc
++++ b/src/adreno740.rc
+@@ -1,6 +1,6 @@
+ 1 VERSIONINFO
+-FILEVERSION     2,19,2,0
+-PRODUCTVERSION  2,19,2,0
++FILEVERSION     2,19,8,0
++PRODUCTVERSION  2,19,8,0
+ FILEFLAGSMASK   0x3fL
+ FILEFLAGS       0x0L
+ FILEOS          0x40004L
+@@ -13,11 +13,11 @@ BEGIN
+         BEGIN
+             VALUE "CompanyName",      "SharkyWoA\0"
+             VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
+-            VALUE "FileVersion",      "2.19.2.0\0"
++            VALUE "FileVersion",      "2.19.8.0\0"
+             VALUE "InternalName",     "Adreno740.sys\0"
+             VALUE "OriginalFilename", "Adreno740.sys\0"
+             VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
+-            VALUE "ProductVersion",   "2.19.2.0\0"
++            VALUE "ProductVersion",   "2.19.8.0\0"
+         END
+     END
+     BLOCK "VarFileInfo"
+diff --git a/src/ddi.c b/src/ddi.c
+index 98fa48c..4d83fdf 100644
+--- a/src/ddi.c
++++ b/src/ddi.c
+@@ -4,6 +4,7 @@
+  */
+ #include "adreno740.h"
+ #include "disp_mpo.h"
++#include "a740_memory.h"
+
+ /* Official WDK 10.0.26100 structs from d3dkmdt.h (DXGK_NODE_PERFDATA, DXGK_ADAPTER_PERFDATA,
+  * DXGK_ADAPTER_PERFDATACAPS, DXGK_GPUVERSION) — zero hand-packed layout mismatches! */
+@@ -230,6 +231,23 @@ static VOID TgMigrateLegacyUmdRegistry(PDEVICE_OBJECT Pdo)
+     ZwClose(hKey);
+ }
+
++/* Query only during AddDevice at PASSIVE_LEVEL. Failure to obtain optional
++ * firmware metadata must never prevent the display adapter from starting. */
++static ULONG ReadSharedRamMTs(void)
++{
++    const ULONG rsmb = 0x52534d42u;
++    ULONG size = 0, used = 0, rate = 0;
++    PUCHAR data;
++    NTSTATUS st = ExGetSystemFirmwareTable(rsmb, 0, NULL, 0, &size);
++    if ((!NT_SUCCESS(st) && st != STATUS_BUFFER_TOO_SMALL) || size < 8 || size > 65536) return 0;
++    data = (PUCHAR)ExAllocatePool2(POOL_FLAG_PAGED, size, A740_POOL_TAG);
++    if (!data) return 0;
++    st = ExGetSystemFirmwareTable(rsmb, 0, data, size, &used);
++    if (NT_SUCCESS(st) && used == size) rate = A740ConfiguredMTs(data, size);
++    ExFreePoolWithTag(data, A740_POOL_TAG);
++    return rate;
++}
++
+ static NTSTATUS TgAddDevice(const PDEVICE_OBJECT Pdo, PVOID *Ctx)
+ {
+     A740_ADAPTER *a = (A740_ADAPTER *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*a), A740_POOL_TAG);
+@@ -238,6 +256,7 @@ static NTSTATUS TgAddDevice(const PDEVICE_OBJECT Pdo, PVOID *Ctx)
+         return STATUS_NO_MEMORY;
+     }
+     a->Pdo = Pdo;
++    a->SharedRamMTs = ReadSharedRamMTs();
+     *Ctx = a;
+     LogPrint("AddDevice pdo=%p\n", Pdo);
+     TgMigrateLegacyUmdRegistry(Pdo);
+@@ -597,9 +616,9 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+             return STATUS_BUFFER_TOO_SMALL;
+         }
+         RtlZeroMemory(ap, Q->OutputDataSize);
+-        ap->MemoryFrequency = 3200000000ULL;
+-        ap->MaxMemoryFrequency = 3200000000ULL;
+-        ap->MaxMemoryFrequencyOC = 3200000000ULL;
++        /* Configured DDR ceiling (two transfers per WCK cycle). No live
++         * memory clock or OC telemetry exists. Leave those fields zero. */
++        ap->MaxMemoryFrequency = (ULONGLONG)A->SharedRamMTs * 500000ULL;
+         ap->Power = (HwCurrentFState() == 0u) ? 3500u : (HwCurrentFState() == 1u ? 800u : 150u);
+
+         ULONG temp = HwReadTsens();
+@@ -614,7 +633,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+             return STATUS_BUFFER_TOO_SMALL;
+         }
+         RtlZeroMemory(pc, Q->OutputDataSize);
+-        pc->MaxMemoryBandwidth = 51200000000ULL; /* 51.2 GB/s LPDDR5X */
++        pc->MaxMemoryBandwidth = (ULONGLONG)A->SharedRamMTs * 8000000ULL; /* 64-bit peak B/s */
+         pc->TemperatureMax = 1150u;              /* 115.0 C in deci-Celsius */
+         pc->TemperatureWarning = 950u;           /* 95.0 C in deci-Celsius */
+         return STATUS_SUCCESS;
+diff --git a/tests/test_memory_host.c b/tests/test_memory_host.c
+new file mode 100644
+index 0000000..1e3abd6
+--- /dev/null
++++ b/tests/test_memory_host.c
+@@ -0,0 +1,22 @@
++#include <assert.h>
++#include "../src/a740_memory.h"
++int main(void) {
++    unsigned char b[50] = {0};
++    b[4]=42; b[8]=17; b[9]=34; b[18]=64; b[26]=0x23;
++    b[30]=33; b[41]=33; b[44]=127; b[45]=4;
++    assert(A740ConfiguredMTs(b,50)==8448);
++    b[41]=25;
++    assert(A740ConfiguredMTs(b,50)==6400);
++    b[41]=34;
++    assert(!A740ConfiguredMTs(b,50));
++    b[41]=33; b[18]=32;
++    assert(!A740ConfiguredMTs(b,50));
++    b[18]=64; b[9]=255;
++    assert(!A740ConfiguredMTs(b,50));
++    b[9]=34;
++    for(unsigned n=8;n<50;++n) {
++        b[4]=(unsigned char)(n-8);
++        assert(!A740ConfiguredMTs(b,n));
++    }
++    return 0;
++}

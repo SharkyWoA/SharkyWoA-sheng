@@ -22,6 +22,8 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Apply sheng shared RAM reporting patch
+        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_gpu_host.c drivers/adreno740/kmd/src/a740_sched.c drivers/adreno740/kmd/src/dp.c drivers/adreno740/umd/d3d12/fd740_d3d12umd.c -o /tmp/test_gpu && /tmp/test_gpu
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_dp_audio_host.c drivers/adreno740/kmd/src/dp.c -o /tmp/test_dp_audio && /tmp/test_dp_audio
@@ -33,6 +35,7 @@ jobs:
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/umd/d3d11/tests/test_d3d11_dxvk_host.c -o /tmp/test_d3d11_dxvk_new && /tmp/test_d3d11_dxvk_new
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror tests/test_uefi_flash_host.c -o /tmp/test_uefi_flash_host && /tmp/test_uefi_flash_host
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/GptGuard/tests/test_gpt_guard_host.c -o /tmp/test_gpt_guard_host && /tmp/test_gpt_guard_host
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_memory_host.c -o /tmp/test_memory && /tmp/test_memory
       - run: make -C drivers/adreno740/umd/opencl host-test CC=clang-18
       - run: python3 installer/patch_dualboot.py --self-test && python3 -m py_compile installer/patch_dualboot.py installer/generate_payload.py && bash -n installer/install.sh
 
@@ -43,6 +46,8 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Apply sheng shared RAM reporting patch
+        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch
       - name: Patch internal EDID monitor name (sheng)
         shell: powershell
         run: |
@@ -54,25 +59,6 @@ jobs:
           if (-not $text.Contains($new)) {
             if (-not $text.Contains($old)) { throw 'EDID monitor-name anchor missing' }
             [System.IO.File]::WriteAllText($p, $text.Replace($old, $new))
-          }
-      - name: Bump Adreno KMD driver version (sheng)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $inf = 'drivers/adreno740/kmd/Adreno740.inf'
-          $rc = 'drivers/adreno740/kmd/src/adreno740.rc'
-          $i = [System.IO.File]::ReadAllText($inf)
-          if ($i -notmatch '12/18/2026,2\.19\.7\.0') {
-            if ($i -notmatch '12/15/2026,2\.19\.4\.0') { throw 'Adreno INF version anchor missing' }
-            [System.IO.File]::WriteAllText($inf, $i.Replace('DriverVer   = 12/15/2026,2.19.4.0', 'DriverVer   = 12/18/2026,2.19.7.0'))
-          }
-          $r = [System.IO.File]::ReadAllText($rc)
-          if ($r -notmatch '2\.19\.7\.0') {
-            if ($r -notmatch '2\.19\.2\.0') { throw 'Adreno RC version anchor missing' }
-            $r = $r.Replace('FILEVERSION     2,19,2,0', 'FILEVERSION     2,19,7,0')
-            $r = $r.Replace('PRODUCTVERSION  2,19,2,0', 'PRODUCTVERSION  2,19,7,0')
-            $r = $r.Replace('"2.19.2.0\0"', '"2.19.7.0\0"')
-            [System.IO.File]::WriteAllText($rc, $r)
           }
       - name: Locate or install VS ARM64 MSVC tools
         shell: powershell

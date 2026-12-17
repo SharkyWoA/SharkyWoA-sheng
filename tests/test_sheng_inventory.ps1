@@ -26,6 +26,20 @@ Confirm-Field $fields 'Sheng CPPC table' $true
 Confirm-Field $fields 'Prime PPM maximum' '2925 MHz'
 Confirm-Field $fields 'Windows maximum' '2924 MHz'
 Confirm-Field $fields 'Performance implementation' '0'
+$mock.CpuFrequency.ShengCppcTablePresent = $null
+$mock.CpuFrequency.SsdtCount = 2
+$mock.CpuFrequency.LinkedMemoryChannels = 4
+$mock.GpuMemory.ReportedMaxMemoryHz = 4224000000L
+$mock.GpuMemory.ReportedPeakBytesPerSec = 67584000000L
+$mock.CpuFrequency.CppcDisabledCpus = @('0/0','0/7')
+$rejected = Get-ShengFields $mock
+if ($rejected | Where-Object Field -eq 'Sheng CPPC table') { throw 'Assumed identity of second SSDT' }
+Confirm-Field $rejected 'SSDT count' 2
+Confirm-Field $rejected 'Channel records' 4
+Confirm-Field $rejected 'Reported RAM clock' $null
+Confirm-Field $rejected 'Reported RAM maximum' '4224 MHz'
+Confirm-Field $rejected 'Reported peak bandwidth' '67.584 GB/s'
+Confirm-Field $rejected 'CPPC disabled' '0/0, 0/7'
 Confirm-Field $fields 'Perf Level' 'GMU 6'
 Confirm-Field $fields 'Memory Size' '0 MiB dedicated'
 Confirm-Field $fields 'Memory Vendor' 'SK hynix'
