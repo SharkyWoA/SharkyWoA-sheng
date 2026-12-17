@@ -214,6 +214,12 @@ def main():
                 err = verify.verify_pkcs7_catalog(target / f"{name}.cat", signer.sha256)
                 if err:
                     raise ValueError(f"{name}: {err}")
+        # Android ADB/Fastboot WinUSB driver: binds the in-box winusb.sys;
+        # no project .sys binary. The INF is checked in under drivers/AndroidUsb.
+        adb_dir = dist / "drivers" / "AndroidUsb"
+        adb_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "drivers/AndroidUsb/AndroidUsb.inf", adb_dir / "AndroidUsb.inf")
+
         tools = dist / "tools"
         source = ROOT / "drivers/NovatekTouch/tools"
         for directory, files, origin in (("pen", PEN_FILES, source),

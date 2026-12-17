@@ -61,6 +61,7 @@ PINNED_PLATFORM_TOOLS_SHA256: dict[str, str] = {
 }
 
 REQUIRED_DRIVER_BINARIES: dict[str, tuple[str, ...]] = {
+    "AndroidUsb": (),
     "Adreno740": (
         "Adreno740.sys",
         "adreno740_d3d11umd.dll",
@@ -1612,7 +1613,7 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
         else:
             seen_dist_ci[low_ci] = rel_ci
 
-    # 3. Verify all 17 required driver packages (INF structure, catalogs, SourceDisksFiles, primary binaries)
+    # 3. Verify all 18 required driver packages (INF structure, catalogs, SourceDisksFiles, primary binaries)
     drivers_dir = dist / "drivers"
     if drivers_dir.is_dir():
         for child in drivers_dir.iterdir():
