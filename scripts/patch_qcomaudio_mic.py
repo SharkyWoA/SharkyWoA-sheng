@@ -173,9 +173,9 @@ TX_HPF_OLD = """    /* Configure DEC0 & DEC1: AMIC (bit 7 = 0), HPF 150Hz (bits 
     }
 """
 
-TX_HPF_NEW = """    /* Configure DEC0 & DEC1: AMIC (bit 7 = 0), HPF 150Hz (bits [6:5] = 2), NORMAL mode, muted during startup */
+TX_HPF_NEW = """    /* Configure DEC0 & DEC1: AMIC (bit 7 = 0), HPF 75Hz (bits [6:5] = 1), NORMAL mode, muted during startup */
     for (uint32_t d = 0; d < 2U; d++) {
-        mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_PATH_CFG0(d), 0xE6U, (2U << 5));
+        mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_PATH_CFG0(d), 0xE6U, (1U << 5));
         /* PCM_RATE = 4 (48 kHz), PGA_MUTE = 1 (bit 4), CLK_EN = 1 (bit 5) */
         mic_wr32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_PATH_CTL(d), (1U << 5) | (1U << 4) | 4U);
         mic_wr32(m, QMIC_REG_TX_MACRO, CDC_TXn_TX_VOL_CTL(d), qcom_tx_macro_vol_reg(m->gain_db[d]));
@@ -207,9 +207,9 @@ GAIN_OLD = """    /* Analog PGA gain: +12 dB (reg val 4, 3 dB/step -> +12 dB cle
     (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH4, 0x1FU, 4U);
 """
 
-GAIN_NEW = """    /* Analog PGA gain: ADC1/ADC4 Volume = 2 (0..8 experiments; 8 was noisy, 5 better). */
-    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH1, 0x1FU, 2U);
-    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH4, 0x1FU, 2U);
+GAIN_NEW = """    /* Analog PGA gain: ADC1/ADC4 Volume = 0 (0..8 experiments; gain was altering timbre). */
+    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH1, 0x1FU, 0U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH4, 0x1FU, 0U);
 """
 
 ADC_MODE_NORMAL = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_0_1, 0xFFU, 0x03U);
