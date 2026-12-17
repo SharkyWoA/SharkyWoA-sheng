@@ -278,7 +278,7 @@ def assemble(args):
         if args.uefi_dir:
             for name in UEFI:
                 shutil.copyfile(args.uefi_dir / name, dist / name)
-        for name in ("LICENSE", "README.md", "README.zh-CN.md", "Update-OnTablet.bat", "components.toml"):
+        for name in ("LICENSE", "README.md", "README.en.md", "Update-OnTablet.bat", "components.toml"):
             shutil.copyfile(ROOT / name, root / name)
         for name in ("docs", "installer", "scripts"):
             copy_tree(ROOT / name, root / name)
