@@ -392,8 +392,9 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.18.0",
         "DriverVer   = 12/16/2026,2.4.19.0",
         "DriverVer   = 12/16/2026,2.4.20.0",
+        "DriverVer   = 12/16/2026,2.4.21.0",
     )
-    new = "DriverVer   = 12/16/2026,2.4.21.0"
+    new = "DriverVer   = 12/16/2026,2.4.22.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -404,7 +405,7 @@ def patch(root: Path) -> bool:
         inf.write_text(it, encoding="utf-8", newline="\n")
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.21.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.22.0")
     return True
 
 
