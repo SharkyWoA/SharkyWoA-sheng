@@ -6,6 +6,7 @@ function Get-ShengCpuInventory {
     # Windows power data, firmware rating and requested EPSS votes are distinct.
     $data = [ordered]@{
         SmbiosMaxMHz = $null
+        ShengCppcTablePresent = $null; BootPerformance = @()
         PpmMaxMHz = @(); PpmCurrentMHz = @(); PpmLimitMHz = @()
         PrimeRequestMinMHz = $null; PrimeRequestMaxMHz = $null
         PrimeUserCapMHz = $null; SampleCount = 0; Notes = @()
@@ -86,18 +87,35 @@ namespace Sheng {
             $data.PpmLimitMHz += $rows[$i+3]
         }
     } catch { $data.Notes += "PPM: $($_.Exception.GetBaseException().Message)" }
+    # The firmware API can return only the first SSDT. Look for our OEM
+    # table ID among all SSDTs enumerated by the kernel instead.
+    try {
+        $ssdt = 'HKLM:\HARDWARE\ACPI\SSDT'
+        if (Test-Path -LiteralPath $ssdt -ErrorAction Stop) {
+            $data.ShengCppcTablePresent = Test-Path -LiteralPath "$ssdt\XIAOMI\SHNGCPPC" -ErrorAction Stop
+        }
+    } catch { $data.Notes += 'ACPI SSDT inventory unavailable' }
     # Event 55 is emitted during kernel startup, slightly before LastBootUpTime.
     $data.PerformanceImplementation = @()
     try {
         $boot = (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime
         $filter = @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Processor-Power'; Id=55; StartTime=$boot.AddMinutes(-1)}
         $events = Get-WinEvent -FilterHashtable $filter -MaxEvents 8 -ErrorAction Stop
-        $data.PerformanceImplementation = @($events | ForEach-Object {
-            $eventData = ([xml]$_.ToXml()).Event.EventData.Data
-            foreach ($field in $eventData) {
-                if ($field.Name -eq 'PerformanceImplementation') { [int]$field.'#text' }
+        $data.BootPerformance = @($events | ForEach-Object {
+            $values = @{}
+            foreach ($field in ([xml]$_.ToXml()).Event.EventData.Data) {
+                $values[$field.Name] = $field.'#text'
             }
-        } | Sort-Object -Unique)
+            if ($values.ContainsKey('Number') -and $values.ContainsKey('PerformanceImplementation')) {
+                [pscustomobject]@{
+                    Group = [int]$values.Group
+                    Number = [int]$values.Number
+                    NominalMHz = $(if ($values.NominalFrequency) { [int]$values.NominalFrequency })
+                    Implementation = [int]$values.PerformanceImplementation
+                }
+            }
+        } | Sort-Object Group,Number)
+        $data.PerformanceImplementation = @($data.BootPerformance | Select-Object -ExpandProperty Implementation | Sort-Object -Unique)
     } catch { $data.Notes += 'Kernel-Processor-Power event 55 unavailable' }
     $handle = $null
     try {
@@ -253,6 +271,16 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     New-Field CPU 'Cores' '1x X3, 2x A715, 2x A710, 3x A510' 'Cortex CPU topology'
     New-Field CPU 'Prime maximum OPP' '3187.2 MHz' 'sheng device tree'
     New-Field CPU 'Windows maximum' $(if ($Inventory.Processor.MaxClockSpeed) { "$($Inventory.Processor.MaxClockSpeed) MHz" }) 'Win32_Processor'
+    $freq = $Inventory.CpuFrequency
+    if ($null -ne $freq.ShengCppcTablePresent) {
+        New-Field CPU 'Sheng CPPC table' $freq.ShengCppcTablePresent 'Windows ACPI inventory, SHNGCPPC'
+    }
+    if ($freq.PpmMaxMHz.Count -eq 8) {
+        New-Field CPU 'Prime PPM maximum' "$($freq.PpmMaxMHz[7]) MHz" 'ProcessorInformation, CPU 7'
+    }
+    if ($freq.PerformanceImplementation.Count) {
+        New-Field CPU 'Performance implementation' ($freq.PerformanceImplementation -join ', ') 'Kernel-Processor-Power event 55, 0 = None'
+    }
     New-Field CPU 'TDP' $null 'No published per-CPU rating'
 
     $ram = if ($Inventory.Memory.Count -eq 1) { $Inventory.Memory[0] }

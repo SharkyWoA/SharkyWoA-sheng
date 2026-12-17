@@ -10,6 +10,7 @@ $mock = @{
     System = @{ Manufacturer='Xiaomi'; Model='Pad 6S Pro 12.4' }
     Board = @{ Manufacturer='Xiaomi' }
     Processor = @{ Name='Snapdragon(TM) 8 Gen 2'; MaxClockSpeed=2924 }
+    CpuFrequency = @{ ShengCppcTablePresent=$true; PpmMaxMHz=@(1670,1669,1669,2708,2708,2708,2708,2925); PerformanceImplementation=@(0) }
     Memory = @(@{ Manufacturer='SK hynix'; SerialNumber='TEST_ONLY'; DataWidth=64; BankLabel='LPDDR5X' })
     GpuMemory = @{ Name='Adreno 740'; DriverNodeHz=475000000; DedicatedVideoBytes=0; SharedSystemBytes=5GB }
     DdrProbe = Get-ShengDdrInventory $sample
@@ -20,6 +21,11 @@ function Confirm-Field($Rows, $Field, $Expected) {
     if ($found.Count -ne 1 -or $found[0].Value -ne $Expected) { throw "Unexpected value for $Field" }
 }
 $fields = Get-ShengFields $mock
+# An installed SSDT alone must not change the independently reported speeds.
+Confirm-Field $fields 'Sheng CPPC table' $true
+Confirm-Field $fields 'Prime PPM maximum' '2925 MHz'
+Confirm-Field $fields 'Windows maximum' '2924 MHz'
+Confirm-Field $fields 'Performance implementation' '0'
 Confirm-Field $fields 'Perf Level' 'GMU 6'
 Confirm-Field $fields 'Memory Size' '0 MiB dedicated'
 Confirm-Field $fields 'Memory Vendor' 'SK hynix'

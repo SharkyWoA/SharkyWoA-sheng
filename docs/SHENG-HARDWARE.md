@@ -1,5 +1,22 @@
 # 小米平板 6S Pro 12.4 硬件信息与频率测试
 
+## 12 GB 版 Windows CPU 频率测试
+
+`UEFI-sheng-12gb-cppc-test.img` 保留 DDR 识别与速率估算，直接启动 `\EFI\Microsoft\Boot\bootmgfw.efi` 时尝试安装 `SHNGCPPC` 表。请选择 Windows Boot Manager。镜像只适用于 12 GB 版 sheng，可能影响启动或休眠，恢复可能需要另一台电脑。日常版不安装此表。
+
+测试版为 8 个 CPU 提供 ACPI `_CPC` v3 和 `_PSD`。三个域按设备树的最高工作档申报 2016、2803、3187 MHz，暂将最高档作为标称参考值。这一假设未经持续负载验证。反馈使用 Arm AMU 的周期和参考计数器，假设参考时钟为 19.2 MHz。引导核心的 AMU 特性或计时器频率不匹配时会跳过安装。
+
+此版指定自主选档。`SM8550Perf` 继续负责调频和温控。`Desired` 和 `Performance Limited` 位于独立的 ACPI NVS 内存页，尚未与调频驱动交换数据，Windows 不能通过它们设置频率或读取真实热限制。未修改电压、硬件频率表或温度阈值。
+
+重启后查看 `Get-ShengHardware.ps1 -Json` 的以下结果。独立包的 `before-cppc.json` 记录刷入前状态。
+
+- `CpuFrequency.ShengCppcTablePresent` 表示 Windows 是否枚举到了该表，缺少 SSDT 清单时为空。
+- `CpuFrequency.BootPerformance` 记录本次启动事件 55 中的各核数据。`Implementation` 全为 0 表示 Windows 未报告性能管理实现。事件中的标称数值可能在所有核心上相同。
+- `CpuFrequency.PpmMaxMHz[7]` 与 `Processor.MaxClockSpeed` 可分别核对 CPU 7 和 WMI 的最高频率。另看任务管理器的基准速度。如果 Windows 枚举到新表后仍显示约 2925 MHz，请检查事件 55 中的性能管理实现。
+- 这些读数不能证明实际运行在 3187 MHz，`PrimeRequestMaxMHz` 也只是短时间内驱动请求的最高值。
+
+## 旧版启动请求测试
+
 `UEFI-sheng-12gb-prime-test.img` 仅供 12 GB 版 sheng 验证 Windows 启动时的 CPU 频率识别。该镜像采用 Android Boot v4 格式，不能当作单独的 FD 或双启动补丁使用。它没有自动恢复功能。保留现有可启动环境和恢复手段。仅查看硬件清单无需安装镜像。
 
 ## 如何核对 Windows 报告值
