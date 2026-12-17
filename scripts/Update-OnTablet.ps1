@@ -473,21 +473,6 @@ try {
         }
     }
 
-    # Force-bind QcomAudio after the generic pnputil pass.  pnputil can add a
-    # newer package to DriverStore and still leave the audio device on the old
-    # package (exit code 259), especially when the codec is in use.  The
-    # newdev API selects and configures the new INF for the matching device.
-    if (-not ('WinShengNewDev' -as [type])) {
-        Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class WinShengNewDev {
-    [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr hwndParent, string HardwareId, string FullInfPath, int InstallFlags, out bool bRebootRequired);
-}
-"@
-    }
-
     # Trust the build's test-signing certificate so PnP reports the drivers as signed.
     $pkgCerts = @(Get-ChildItem -LiteralPath 'C:\WinSheng\drivers' -Recurse -Filter 'winsheng*.cer' -File -ErrorAction SilentlyContinue)
     foreach ($pkgCert in $pkgCerts) {
@@ -529,23 +514,6 @@ public static class WinShengNewDev {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try { & pnputil /scan-devices 2>&1 | Out-Null } finally { $ErrorActionPreference = $prevEap }
-    $qcomInf = 'C:\WinSheng\drivers\QcomAudio\QcomAudio.inf'
-    if (Test-Path -LiteralPath $qcomInf) {
-        $rebootQcom = $false
-        try {
-            $qcomOk = [WinShengNewDev]::UpdateDriverForPlugAndPlayDevicesW(
-                [IntPtr]::Zero, 'ACPI\SHNG0002', (Resolve-Path -LiteralPath $qcomInf).Path, 5, [ref]$rebootQcom)
-            if ($qcomOk) {
-                Write-Host ("[QCA] QcomAudio force-install OK (rebootRequired={0})" -f $rebootQcom)
-                if ($rebootQcom) { $needsReboot = $true }
-            } else {
-                $werr = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
-                Write-Warning ("[WARN] QcomAudio force-install failed (Win32={0})" -f $werr)
-            }
-        } catch {
-            Write-Warning ("[WARN] QcomAudio force-install exception: " + $_.Exception.Message)
-        }
-    }
     Write-Host ("[DRV] Summary: installed={0}, upToDate={1}, pendingReboot={2}, failed={3}" -f $drvInstalled, $drvUpToDate, $drvReboot, $drvFailed.Count)
 
     # 5. Hand off Global\WinShengInitMutex and run WinShengInit.ps1 -NoReboot synchronously
