@@ -51,6 +51,8 @@ jobs:
           persist-credentials: false
       - name: Patch QcomAudio microphone init (sheng)
         run: python3 scripts/patch_qcomaudio_mic.py
+      - name: Patch SM8550Perf EPSS turbo rows (sheng)
+        run: python3 scripts/patch_sm8550perf_turbo.py
       - name: Install Clang and the same ARM64 WDK and SDK as Adreno
         run: bash .github/scripts/install_arm64_kit.sh
       - name: Cross-compile 15 drivers and four native tools for final signing

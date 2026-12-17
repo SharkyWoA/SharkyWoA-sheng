@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - name: Patch QcomAudio microphone init (sheng)
         run: python3 scripts/patch_qcomaudio_mic.py
+      - name: Patch SM8550Perf EPSS turbo rows (sheng)
+        run: python3 scripts/patch_sm8550perf_turbo.py
       - name: Install Clang and the same ARM64 WDK and SDK as Adreno
         run: bash .github/scripts/install_arm64_kit.sh
       - name: Cross-compile drivers (unsigned)
@@ -44,9 +46,23 @@ jobs:
               signer.sign(sysfile, out / sysfile.name)
           signer.catalog(out)
           print("Signed QcomAudio with", signer.sha256)
+          pkg2 = work / "modular" / "drivers" / "SM8550Perf"
+          out2 = work / "sm8550perf-dev"
+          out2.mkdir(parents=True, exist_ok=True)
+          (out2 / "cert.sha256").write_text(signer.sha256 + "\n", encoding="ascii")
+          shutil.copyfile(pkg2 / "SM8550Perf.inf", out2 / "SM8550Perf.inf")
+          for sysfile in sorted(pkg2.glob("*.sys")):
+              signer.sign(sysfile, out2 / sysfile.name)
+          signer.catalog(out2)
+          print("Signed SM8550Perf with", signer.sha256)
           PY
       - uses: actions/upload-artifact@v4
         with:
           name: qcomaudio-dev
           path: ${{ runner.temp }}/qcomaudio-dev/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sm8550perf-dev
+          path: ${{ runner.temp }}/sm8550perf-dev/
           if-no-files-found: error
