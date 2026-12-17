@@ -21,7 +21,7 @@
 	url = https://github.com/SharkyWoA/QcomAudio.git
 [submodule "drivers/QcomPower"]
 	path = drivers/QcomPower
-	url = https://github.com/SharkyWoA/QcomPower.git
+	url = https://github.com/ZnCl2-Juenfy/QcomPower.git
 [submodule "drivers/QcomUsb"]
 	path = drivers/QcomUsb
 	url = https://github.com/SharkyWoA/QcomUsb.git
@@ -42,7 +42,7 @@
 	url = https://github.com/SharkyWoA/NanosicKeyboard.git
 [submodule "drivers/NovatekTouch"]
 	path = drivers/NovatekTouch
-	url = https://github.com/SharkyWoA/NovatekTouch.git
+	url = https://github.com/ZnCl2-Juenfy/NovatekTouch.git
 [submodule "kit/SM8550Kit"]
 	path = kit/SM8550Kit
 	url = https://github.com/SharkyWoA/SM8550Kit.git
