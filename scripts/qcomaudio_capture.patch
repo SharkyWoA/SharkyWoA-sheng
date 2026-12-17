@@ -1,0 +1,206 @@
+--- a/src/qcom_aud_hw.c
++++ b/src/qcom_aud_hw.c
+@@ -970,4 +970,5 @@
+     PETHREAD            CapPumpThreadObj;
+     KEVENT              CapPumpWakeEvent;
++    KEVENT              CapPumpTickEvent;
+     KEVENT              CapPumpStopEvent;
+     KEVENT              CapPumpIdleEvent;
+@@ -6472,4 +6473,7 @@
+     if (!Hw) return;
+     KeSetEvent(&Hw->PmicRxEvent, IO_NO_INCREMENT, FALSE);
++    if (InterlockedCompareExchange(&Hw->CapStreamActive, 0, 0) != 0) {
++        KeSetEvent(&Hw->CapPumpTickEvent, IO_SOUND_INCREMENT, FALSE);
++    }
+     if (InterlockedCompareExchange(&Hw->StreamActive, 0, 0) != 0) {
+         KeSetEvent(&Hw->PumpTickEvent, IO_NO_INCREMENT, FALSE);
+@@ -6586,4 +6590,5 @@
+     KeInitializeSpinLock(&hw->CapPosLock);
+     KeInitializeEvent(&hw->CapPumpWakeEvent, SynchronizationEvent, FALSE);
++    KeInitializeEvent(&hw->CapPumpTickEvent, SynchronizationEvent, FALSE);
+     KeInitializeEvent(&hw->CapPumpStopEvent, NotificationEvent, FALSE);
+     KeInitializeEvent(&hw->CapPumpIdleEvent, NotificationEvent, TRUE);
+@@ -7879,4 +7884,15 @@
+ }
+ 
++/* WaveRT exposes offsets in the cyclic buffer. Keep the absolute count for
++ * period accounting, including a partial first DSP completion and resume. */
++static uint32_t CapRingOffset(uint64_t total, uint32_t ringBytes) {
++    return ringBytes ? (uint32_t)(total % ringBytes) : 0U;
++}
++
++static int CapValidPcm(uint32_t off, uint32_t bytes, uint32_t slotBytes) {
++    return bytes && off < slotBytes && bytes <= slotBytes - off &&
++           (off % QCOMAUD_BLOCK_ALIGN) == 0U && (bytes % QCOMAUD_BLOCK_ALIGN) == 0U;
++}
++
+ static VOID QcomAudCapPumpThreadProc(PVOID Context) {
+     QCOM_AUD_HW *Hw = (QCOM_AUD_HW *)Context;
+@@ -7888,5 +7904,10 @@
+         if (!InterlockedCompareExchange(&Hw->CapStreamActive, 0, 0)) continue;
+ 
+-        KeClearEvent(&Hw->CapPumpIdleEvent);
++        if (InterlockedCompareExchange(&Hw->CapStreamStopReq, 0, 0)) {
++            KeSetEvent(&Hw->CapPumpIdleEvent, IO_NO_INCREMENT, FALSE);
++            continue;
++        }
++        PVOID waits[2] = { &Hw->CapPumpStopEvent, &Hw->CapPumpTickEvent };
++        C_ASSERT(4U * QCOMAUD_10MS_BYTES <= QCOMAUD_CAP_STAGE_BYTES);
+         uint32_t slotSz = QCOMAUD_10MS_BYTES; /* 1920 bytes = 10ms @ 48kHz 16-bit stereo */
+         uint32_t nSlots = 4U;
+@@ -7894,8 +7915,10 @@
+         uint32_t doneOk = 0U, nonZero = 0U;
+         int32_t  peakAbs = 0;
+-        uint64_t nextPeriodNotify = (Hw->CapPeriodBytes > 0U) ? (uint64_t)Hw->CapPeriodBytes : (uint64_t)slotSz;
++        uint32_t invalid = 0U, shortDone = 0U;
++        const uint32_t period = Hw->CapPeriodBytes ? Hw->CapPeriodBytes : slotSz;
+ 
+         /* Pre-queue 4 read buffers into ADSP RD_SHARED_MEM_EP */
+         for (uint32_t s = 0; s < nSlots; s++) {
++            if (InterlockedCompareExchange(&Hw->CapStreamStopReq, 0, 0)) break;
+             uint32_t off = s * slotSz;
+             RtlZeroMemory(Hw->CapStageVa + off, slotSz);
+@@ -7910,20 +7933,26 @@
+             BOOLEAN gotAny = FALSE;
+             uint32_t addrLo = 0U, dataSz = 0U, dataOff = 0U, rtok = 0U;
+-            while (GlinkPopCapDone(&Hw->Glink, &addrLo, &dataSz, &dataOff, &rtok)) {
++            while (!InterlockedCompareExchange(&Hw->CapStreamStopReq, 0, 0) &&
++                   GlinkPopCapDone(&Hw->Glink, &addrLo, &dataSz, &dataOff, &rtok)) {
+                 gotAny = TRUE;
++                /* The returned address identifies the queued slot. Never alias an
++                 * unknown token to slot zero or replay old PCM on empty DONE. */
++                uint32_t stageOff = addrLo - (uint32_t)Hw->CapStageDmaAddr;
++                if (stageOff >= nSlots * slotSz || stageOff % slotSz != 0U) {
++                    invalid++;
++                    continue;
++                }
++                uint32_t slotIdx = stageOff / slotSz;
++                if (!CapValidPcm(dataOff, dataSz, slotSz)) {
++                    invalid++;
++                    (void)ArSubmitCapBuffer(Hw, stageOff, slotSz, tokBase + slotIdx);
++                    continue;
++                }
+                 doneOk++;
+-
+-                uint32_t slotIdx = (rtok >= tokBase) ? ((rtok - tokBase) % nSlots) : 0U;
+-                uint32_t stageOff = slotIdx * slotSz;
+-                if (addrLo >= (uint32_t)Hw->CapStageDmaAddr &&
+-                    (addrLo - (uint32_t)Hw->CapStageDmaAddr) + slotSz <= Hw->CapStageSize) {
+-                    stageOff = addrLo - (uint32_t)Hw->CapStageDmaAddr;
+-                }
+-                if (dataSz == 0U || dataSz > slotSz) dataSz = slotSz;
+-                if (dataOff >= slotSz) dataOff = 0U;
+-                if (dataOff + dataSz > slotSz) dataSz = slotSz - dataOff;
+-
+-                /* Invalidate ARM64 cache before reading ADSP-written PCM */
+-                QcomCleanCacheRange(Hw->CapStageVa + stageOff, slotSz);
++                if (dataSz < slotSz) shortDone++;
++
++                /* AllocContig36 maps this buffer MmNonCached. Order DSP reads
++                 * after the completion before publishing the WaveRT cursor. */
++                KeMemoryBarrier();
+                 const int16_t *pcm = (const int16_t *)(Hw->CapStageVa + stageOff + dataOff);
+                 uint32_t nsamp = dataSz / 2U;
+@@ -7938,5 +7967,5 @@
+                 if (Hw->CapRingVa && Hw->CapRingSize > 0U) {
+                     uint64_t wpos = (uint64_t)Hw->CapWriteBytes;
+-                    uint32_t ringOff = (uint32_t)(wpos % (uint64_t)Hw->CapRingSize);
++                    uint32_t ringOff = CapRingOffset(wpos, Hw->CapRingSize);
+                     uint32_t first = Hw->CapRingSize - ringOff;
+                     if (first >= dataSz) {
+@@ -7952,8 +7981,6 @@
+                     KeReleaseSpinLock(&Hw->CapPosLock, irql);
+ 
+-                    if ((uint64_t)Hw->CapWriteBytes >= nextPeriodNotify) {
++                    if (wpos / period != (wpos + dataSz) / period) {
+                         SignalCapNotifyEvents(Hw);
+-                        uint64_t pb = (Hw->CapPeriodBytes > 0U) ? (uint64_t)Hw->CapPeriodBytes : (uint64_t)slotSz;
+-                        while (nextPeriodNotify <= (uint64_t)Hw->CapWriteBytes) nextPeriodNotify += pb;
+                     }
+                 }
+@@ -7964,13 +7991,15 @@
+             if (!gotAny) {
+                 LARGE_INTEGER sl;
+-                sl.QuadPart = -20000LL; /* 2ms poll */
+-                (void)KeWaitForSingleObject(&Hw->CapPumpStopEvent, Executive, KernelMode, FALSE, &sl);
+-            }
+-        }
+-
+-        QcomAudLogFmt("[MIC] Capture pump stopped (rd_done_ok=%u rd_err=%u bytes=%lld peak=%d nonzero=%u)\r\n",
+-                      doneOk, Hw->Glink.rd_done_err_cnt, Hw->CapWriteBytes, peakAbs, nonZero);
++                /* Auto-reset tick retains an IRQ arriving between poll and wait.
++                 * Keep the 2 ms fallback for systems with missing LPASS IRQs. */
++                sl.QuadPart = -20000LL;
++                (void)KeWaitForMultipleObjects(2U, waits, WaitAny, Executive, KernelMode, FALSE, &sl, NULL);
++            }
++        }
++
++        QcomAudLogFmt("[MIC] Capture pump stopped (rd_done_ok=%u rd_err=%u bytes=%lld peak=%d nonzero=%u short=%u invalid=%u)\r\n",
++                      doneOk, Hw->Glink.rd_done_err_cnt, Hw->CapWriteBytes, peakAbs, nonZero, shortDone, invalid);
++        KeSetEvent(&Hw->CapPumpIdleEvent, IO_NO_INCREMENT, FALSE);
+         QcomAudLogFlush();
+-        KeSetEvent(&Hw->CapPumpIdleEvent, IO_NO_INCREMENT, FALSE);
+     }
+     PsTerminateSystemThread(STATUS_SUCCESS);
+@@ -7990,10 +8019,13 @@
+     Hw->CapRingVa      = (uint8_t *)RingVa;
+     Hw->CapRingPa      = RingPa;
++    KIRQL irql;
++    KeAcquireSpinLock(&Hw->CapPosLock, &irql);
+     Hw->CapRingSize    = RingSize;
++    Hw->CapWriteBytes  = 0LL;
++    KeReleaseSpinLock(&Hw->CapPosLock, irql);
+     Hw->CapAllocSize   = AllocSize;
+     Hw->CapNotifyCount = (NotificationCount > 0U) ? NotificationCount : 2U;
+     Hw->CapPeriodBytes = RingSize / Hw->CapNotifyCount;
+     if (Hw->CapPeriodBytes < QCOMAUD_10MS_BYTES) Hw->CapPeriodBytes = QCOMAUD_10MS_BYTES;
+-    Hw->CapWriteBytes  = 0LL;
+     UnlockMutex(&Hw->CtrlLock);
+     if (OutFifoBytes) *OutFifoBytes = QCOMAUD_HW_FIFO_BYTES;
+@@ -8012,5 +8044,8 @@
+     Hw->CapRingVa   = NULL;
+     Hw->CapRingPa   = 0ULL;
++    KIRQL irql;
++    KeAcquireSpinLock(&Hw->CapPosLock, &irql);
+     Hw->CapRingSize = 0U;
++    KeReleaseSpinLock(&Hw->CapPosLock, irql);
+     UnlockMutex(&Hw->CtrlLock);
+ }
+@@ -8018,5 +8053,7 @@
+ NTSTATUS QcomAudHwCapStartStream(QCOM_AUD_HW *Hw) {
+     if (!Hw) return STATUS_INVALID_PARAMETER;
+-    if (!Hw->CapStageVa || !Hw->CapRingVa) return STATUS_DEVICE_NOT_READY;
++    if (!Hw->CapPumpThreadObj || !Hw->CapStageVa || !Hw->CapStageDmaAddr ||
++        Hw->CapStageSize < 4U * QCOMAUD_10MS_BYTES || !Hw->CapRingVa ||
++        Hw->CapRingSize < QCOMAUD_10MS_BYTES) return STATUS_DEVICE_NOT_READY;
+     if (InterlockedCompareExchange(&Hw->CapStreamActive, 0, 0)) return STATUS_SUCCESS;
+ 
+@@ -8087,4 +8124,7 @@
+ 
+     InterlockedExchange(&Hw->CapStreamStopReq, 0);
++    /* Publish busy before waking the worker so an immediate STOP waits for it. */
++    KeClearEvent(&Hw->CapPumpIdleEvent);
++    KeClearEvent(&Hw->CapPumpTickEvent);
+     KeClearEvent(&Hw->CapPumpStopEvent);
+     InterlockedExchange(&Hw->CapStreamActive, 1);
+@@ -8104,10 +8144,8 @@
+     if (InterlockedCompareExchange(&Hw->CapStreamActive, 0, 0)) {
+         InterlockedExchange(&Hw->CapStreamStopReq, 1);
++        /* WakeEvent belongs to START. Signalling it again here can pre-queue
++         * a second batch of DSP reads while the graph is closing. */
+         KeSetEvent(&Hw->CapPumpStopEvent, IO_NO_INCREMENT, FALSE);
+-        KeSetEvent(&Hw->CapPumpWakeEvent, IO_NO_INCREMENT, FALSE);
+-        if (Hw->CapPumpThreadObj) {
+-            LARGE_INTEGER timeout; timeout.QuadPart = -500LL * 10000LL;
+-            (void)KeWaitForSingleObject(&Hw->CapPumpIdleEvent, Executive, KernelMode, FALSE, &timeout);
+-        }
++        (void)KeWaitForSingleObject(&Hw->CapPumpIdleEvent, Executive, KernelMode, FALSE, NULL);
+         InterlockedExchange(&Hw->CapStreamActive, 0);
+     }
+@@ -8139,5 +8177,5 @@
+     KIRQL irql;
+     KeAcquireSpinLock(&Hw->CapPosLock, &irql);
+-    ULONGLONG w = (ULONGLONG)Hw->CapWriteBytes;
++    ULONGLONG w = CapRingOffset((uint64_t)Hw->CapWriteBytes, Hw->CapRingSize);
+     KeReleaseSpinLock(&Hw->CapPosLock, irql);
+     if (OutWriteOffset) *OutWriteOffset = w;

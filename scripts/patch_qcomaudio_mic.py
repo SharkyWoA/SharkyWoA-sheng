@@ -22,12 +22,14 @@ SoundWire channels.  This script:
   * enables the MICBIAS1..4 TEST_CTL_2 bit0 noise controls from the SM8550
     vendor wcd938x_enable_micbias() sequence;
   * adds the mandatory PCM_CNV stage to the AudioReach capture graph;
-  * bumps QcomAudio.inf so Windows selects the new package (2.4.14.0).
+  * reports cyclic WaveRT positions and wakes capture on LPASS interrupts;
+  * bumps QcomAudio.inf so Windows selects the new package (2.4.23.0).
 """
 from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 from pathlib import Path
 import sys
 
@@ -419,6 +421,16 @@ def patch(root: Path) -> bool:
         a.write_text(at, encoding="utf-8", newline="\n")
         print(f"[patch] capture graph updated (NO_PCM_CNV={NO_PCM_CNV}) in {a}")
 
+    # Apply the capture fix to the pinned submodule without changing its gitlink.
+    # Normalise the patch on Windows even when core.autocrlf is enabled.
+    delta = Path(__file__).with_name("qcomaudio_capture.patch").read_text(encoding="utf-8").encode()
+    apply = ["git", "apply", "--no-index", "--whitespace=nowarn"]
+    already = subprocess.run([*apply, "--reverse", "--check"], cwd=root, input=delta,
+                             stderr=subprocess.DEVNULL)
+    if already.returncode:
+        subprocess.run(apply, cwd=root, input=delta, check=True)
+        print(f"[patch] fixed WaveRT microphone capture in {a}")
+
     # --- INF version bump ---
     it = inf.read_text(encoding="utf-8")
     old_values = (
@@ -439,8 +451,9 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.19.0",
         "DriverVer   = 12/16/2026,2.4.20.0",
         "DriverVer   = 12/16/2026,2.4.21.0",
+        "DriverVer   = 12/16/2026,2.4.22.0",
     )
-    new = "DriverVer   = 12/16/2026,2.4.22.0"
+    new = "DriverVer   = 12/18/2026,2.4.23.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -451,7 +464,7 @@ def patch(root: Path) -> bool:
         inf.write_text(it, encoding="utf-8", newline="\n")
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.22.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.23.0")
     return True
 
 
