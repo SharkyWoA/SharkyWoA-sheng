@@ -7,6 +7,7 @@ on:
       - 'Update-OnTablet.bat'
       - 'scripts/Update-OnTablet.ps1'
       - 'scripts/WinShengInit.ps1'
+      - 'scripts/Get-ShengHardware.ps1'
       - 'installer/install.bat'
       - 'drivers/NovatekTouch'
       - '.github/workflows/scripts-ci.yml'
@@ -25,6 +26,7 @@ on:
       - 'Update-OnTablet.bat'
       - 'scripts/Update-OnTablet.ps1'
       - 'scripts/WinShengInit.ps1'
+      - 'scripts/Get-ShengHardware.ps1'
       - 'installer/install.bat'
       - 'drivers/NovatekTouch'
       - '.github/workflows/scripts-ci.yml'
@@ -67,6 +69,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check the read-only hardware inventory without sheng devices
+        shell: pwsh
+        run: |
+          $info = & ./scripts/Get-ShengHardware.ps1 -Json | ConvertFrom-Json
+          if (!$info.System -or !$info.Processor -or !$info.CpuFrequency) { throw 'Incomplete inventory' }
+          if ($info.CpuFrequency.SampleCount -ne 0 -or $null -ne $info.CpuFrequency.PrimeRequestMaxMHz) {
+            throw 'Unexpected Prime request on a hosted runner'
+          }
 
       - name: Checkout NovatekTouch submodule for pen & tray tool verification
         shell: pwsh

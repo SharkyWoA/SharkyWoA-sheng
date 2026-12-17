@@ -13,6 +13,30 @@ Get-CimInstance Win32_Processor | Select-Object Name,MaxClockSpeed,CurrentClockS
 
 `-Json` 参数可输出 JSON。`host-inventory.json` 是这次测试前的本机记录。请分别比较 `Processor`、`Cache`、`Memory` 和 `PlatformInfo`。内存厂商、配置速率等字段取决于平台协议是否能返回有效数据。固件无法确认的批次信息可能留空。存储列表中的多个条目可能属于同一块 UFS 芯片的不同逻辑单元。
 
+## 怎样判断频率和硬件读数
+
+| 清单字段 | 来源与用途 |
+|---|---|
+| `Processor.MaxClockSpeed` | Windows WMI 处理器报告值，单位 MHz。 |
+| `CpuFrequency.SmbiosMaxMHz` | 固件 SMBIOS Type 4 的最高频率，取整到 MHz。 |
+| `CpuFrequency.PpmMaxMHz`、`PpmCurrentMHz`、`PpmLimitMHz` | Windows 处理器电源管理接口的逐核值，最后一项对应 sheng 的 CPU 7。 |
+| `CpuFrequency.PerformanceImplementation` | 本次开机 Kernel-Processor-Power 事件 55 报告的性能状态实现类型集合。`[0]` 表示这些事件均报告 None，空数组表示没有可用数据。 |
+| `CpuFrequency.PrimeRequestMinMHz`、`PrimeRequestMaxMHz` | 对 SM8550Perf 的 12 次只读短采样，表示超大核请求的频率范围。`PrimeUserCapMHz` 为 0 表示用户没有设置上限。驱动不支持查询时看 `Notes`。 |
+| `GpuMemory` | 从主显示设备的 WDDM 接口读取渲染能力、专用和共享内存字节数。共享值为共享额度，不代表已用显存。 |
+| `Memory`、`PlatformInfo` | 分别对应 SMBIOS 内存记录和平台描述。没有可靠来源的厂商、部件号和速率可能留空。 |
+
+在 12 GB 实机验证 `6325240` 后，SMBIOS 标称 3187 MHz，CPU 7 的 Windows PPM 报告 2925 MHz，SM8550Perf 采样中出现了 3187.2 MHz 请求，事件 55 的性能状态类型仍为 None。启动时的一次请求没有让 Windows 获得持续的性能反馈。这组数据无法确认瞬时硬件频率，也无法据此认定存在 2.92 GHz 的硬件限频。
+
+`Cache` 的 SMBIOS Type 7 汇总共享 L3 为 8192 KiB。在这台设备上，Windows 逻辑处理器接口为八个核心分别列出一份 8192 KiB，任务管理器合计 64 MiB。显卡为集成式 Adreno 740，WDDM 可报告 0 专用显存。`Display.AdapterRAM` 是驱动提供的兼容值，和 WDDM 分段查询可能不同。
+
+## 独立 DDR 读取测试
+
+`UEFI-sheng-12gb-ddr-test.img` 只用于 12 GB sheng 的独立 UEFI 启动布局。它未启用 Prime 启动调频实验。固件仅在启动时读取已有的高通 SMEM 区域，查询项目 603，经长度、类型、通道数和频率表校验后，将能确认的厂商写入 SMBIOS Type 17。不会修改 DDR 时钟、电压或时序。测试版未经实机验证，没有自动回退功能。
+
+- 在 `PlatformInfo` 查看 `DDR` 开头的两行。`MR5` 为 DRAM 厂商代码。`unavailable or unsupported` 表示未找到记录或布局不匹配。这时厂商留空。旧版安装包固定写入的 SK Hynix、8533 MT/s 和 1050 mV 无法证实实物参数。
+- 频率计划中最高启用项的单位为 kHz。尚未核实控制器与数据时钟的比例，不能把这个值直接填入要求 MT/s 的 Type 17 字段。共享内存无法提供完整 SPD 时序，第三方软件的时序和部件号栏可能仍空白。
+- [高通早期 DDR 驱动定义](https://github.com/Rivko/android-firmware-qti-sdm670/blob/main/boot_images/QcomPkg/Include/api/boot/ddr_drivers.h#L96)给出了项目编号。[当前构建所用 DDRDetails.h](https://github.com/UniXNU/uefi-sheng/blob/sheng/Silicon/Qualcomm/QcomPkg/Include/Protocol/DDRDetails.h)定义了 AArch64 结构。编译时检查字段偏移，设备是否提供匹配记录需要单独验证。
+
 ## 频率测试的范围
 
 - 仅当直接启动 `\EFI\Microsoft\Boot\bootmgfw.efi` 并退出 UEFI 启动服务时，测试版才检查超大核频率表。频率表无效、最高档不匹配、已有相同或更高请求、任一超大核温度读数无效或达到 80 °C 时，跳过本次请求。
