@@ -1,0 +1,52 @@
+name: QcomAudio dev build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qcomaudio-dev:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Patch QcomAudio microphone init (sheng)
+        run: python3 scripts/patch_qcomaudio_mic.py
+      - name: Install Clang and the same ARM64 WDK and SDK as Adreno
+        run: bash .github/scripts/install_arm64_kit.sh
+      - name: Cross-compile drivers (unsigned)
+        run: |
+          python3 scripts/build_all_drivers.py --with-tools --unsigned \
+            --wdk-root "$RUNNER_TEMP/wdk/c" --dist-dir "$RUNNER_TEMP/modular"
+      - name: Sign the QcomAudio test driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osslsigncode
+          python3 - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+          from scripts.release_signing import Signer
+
+          work = Path(os.environ["RUNNER_TEMP"])
+          pkg = work / "modular" / "drivers" / "QcomAudio"
+          out = work / "qcomaudio-dev"
+          out.mkdir(parents=True, exist_ok=True)
+          signer = Signer(work / "qca-cert", generate=True)
+          (out / "cert.sha256").write_text(signer.sha256 + "\n", encoding="ascii")
+          shutil.copyfile(pkg / "QcomAudio.inf", out / "QcomAudio.inf")
+          for sysfile in sorted(pkg.glob("*.sys")):
+              signer.sign(sysfile, out / sysfile.name)
+          signer.catalog(out)
+          print("Signed QcomAudio with", signer.sha256)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qcomaudio-dev
+          path: ${{ runner.temp }}/qcomaudio-dev/
+          if-no-files-found: error

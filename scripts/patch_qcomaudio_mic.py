@@ -240,7 +240,11 @@ AUD_HW_PATCHES = [
     ),
     (
         "    /* Configure PCM_ENC output format (48kHz 16-bit 2ch interleaved) & RD_SH_MEM_EP cfg */\n    uint8_t pfmt[96]; RtlZeroMemory(pfmt, sizeof(pfmt));\n    k = 16U;\n    k = PutU32(pfmt, k, MIID_CAP_PCM_ENC); k = PutU32(pfmt, k, PARAM_ID_PCM_OUTPUT_FORMAT_CFG);\n    k = PutU32(pfmt, k, 32U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 1U); k = PutU32(pfmt, k, MEDIA_FMT_ID_PCM); k = PutU32(pfmt, k, 20U);\n    k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 1U); k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 15U);\n    k = PutU16(pfmt, k, 1U);  k = PutU16(pfmt, k, 1U /* PCM_INTERLEAVED */); k = PutU16(pfmt, k, 0U); k = PutU16(pfmt, k, 2U);\n    pfmt[k++] = 1U; pfmt[k++] = 2U; k += 2U;\n\n    k = PutU32(pfmt, k, MIID_CAP_RD_SHMEM); k = PutU32(pfmt, k, AR_PARAM_ID_RD_SH_MEM_CFG);\n    k = PutU32(pfmt, k, 8U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 1U /* num_frames_per_buffer */);\n    k = PutU32(pfmt, k, 0U /* metadata_control_flags */);\n    PutU32(pfmt, 12U, k - 16U);\n    if (!GprSendSync(g, APM_MODULE_INSTANCE_ID, CLIENT_GPR_PORT, 0x33U, APM_CMD_SET_CFG, pfmt, k, 0U)) {\n        QcomAudLogFmt(\"[MIC] AR PCM_ENC/RD_SHMEM SET_CFG failed\\r\\n\");\n        return FALSE;\n    }",
-        "    /* Configure PCM_CNV + PCM_ENC output formats (48kHz 16-bit 2ch interleaved) & RD_SH_MEM_EP cfg */\n    uint8_t pfmt[160]; RtlZeroMemory(pfmt, sizeof(pfmt));\n    k = 16U;\n    static const uint32_t fmtMiids[2] = { MIID_CAP_PCM_CNV, MIID_CAP_PCM_ENC };\n    for (int i = 0; i < 2; i++) {\n        k = PutU32(pfmt, k, fmtMiids[i]); k = PutU32(pfmt, k, PARAM_ID_PCM_OUTPUT_FORMAT_CFG);\n        k = PutU32(pfmt, k, 32U); k = PutU32(pfmt, k, 0U);\n        k = PutU32(pfmt, k, 1U); k = PutU32(pfmt, k, MEDIA_FMT_ID_PCM); k = PutU32(pfmt, k, 20U);\n        k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 1U); k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 15U);\n        k = PutU16(pfmt, k, 1U);  k = PutU16(pfmt, k, 1U /* PCM_INTERLEAVED */); k = PutU16(pfmt, k, 0U); k = PutU16(pfmt, k, 2U);\n        pfmt[k++] = 1U; pfmt[k++] = 2U; k += 2U;\n    }\n\n    k = PutU32(pfmt, k, MIID_CAP_RD_SHMEM); k = PutU32(pfmt, k, AR_PARAM_ID_RD_SH_MEM_CFG);\n    k = PutU32(pfmt, k, 8U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 480U /* num_frames_per_buffer = 10ms @ 48kHz */);\n    k = PutU32(pfmt, k, 0U /* metadata_control_flags */);\n    PutU32(pfmt, 12U, k - 16U);\n    if (!GprSendSync(g, APM_MODULE_INSTANCE_ID, CLIENT_GPR_PORT, 0x33U, APM_CMD_SET_CFG, pfmt, k, 0U)) {\n        QcomAudLogFmt(\"[MIC] AR PCM_CNV/PCM_ENC/RD_SHMEM SET_CFG failed\\r\\n\");\n        return FALSE;\n    }",
+        "    /* Configure PCM_CNV + PCM_ENC output formats (48kHz 16-bit 2ch interleaved) & RD_SH_MEM_EP cfg */\n    uint8_t pfmt[160]; RtlZeroMemory(pfmt, sizeof(pfmt));\n    k = 16U;\n    static const uint32_t fmtMiids[2] = { MIID_CAP_PCM_CNV, MIID_CAP_PCM_ENC };\n    for (int i = 0; i < 2; i++) {\n        k = PutU32(pfmt, k, fmtMiids[i]); k = PutU32(pfmt, k, PARAM_ID_PCM_OUTPUT_FORMAT_CFG);\n        k = PutU32(pfmt, k, 32U); k = PutU32(pfmt, k, 0U);\n        k = PutU32(pfmt, k, 1U); k = PutU32(pfmt, k, MEDIA_FMT_ID_PCM); k = PutU32(pfmt, k, 20U);\n        k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 1U); k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 15U);\n        k = PutU16(pfmt, k, 1U);  k = PutU16(pfmt, k, 1U /* PCM_INTERLEAVED */); k = PutU16(pfmt, k, 0U); k = PutU16(pfmt, k, 2U);\n        pfmt[k++] = 1U; pfmt[k++] = 2U; k += 2U;\n    }\n\n    k = PutU32(pfmt, k, MIID_CAP_RD_SHMEM); k = PutU32(pfmt, k, AR_PARAM_ID_RD_SH_MEM_CFG);\n    k = PutU32(pfmt, k, 8U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 960U /* num_frames_per_buffer = 20ms @ 48kHz */);\n    k = PutU32(pfmt, k, 0U /* metadata_control_flags */);\n    PutU32(pfmt, 12U, k - 16U);\n    if (!GprSendSync(g, APM_MODULE_INSTANCE_ID, CLIENT_GPR_PORT, 0x33U, APM_CMD_SET_CFG, pfmt, k, 0U)) {\n        QcomAudLogFmt(\"[MIC] AR PCM_CNV/PCM_ENC/RD_SHMEM SET_CFG failed\\r\\n\");\n        return FALSE;\n    }",
+    ),
+    (
+        "        uint32_t slotSz = QCOMAUD_10MS_BYTES; /* 1920 bytes = 10ms @ 48kHz 16-bit stereo */\n        uint32_t nSlots = 4U;",
+        "        uint32_t slotSz = 3840U; /* 3840 bytes = 20ms @ 48kHz 16-bit stereo (RD_SH_MEM 960 frames) */\n        uint32_t nSlots = 2U;",
     ),
     (
         "        uint32_t doneOk = 0U, nonZero = 0U;",
@@ -376,8 +380,9 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.16.0",
         "DriverVer   = 12/16/2026,2.4.17.0",
         "DriverVer   = 12/16/2026,2.4.18.0",
+        "DriverVer   = 12/16/2026,2.4.19.0",
     )
-    new = "DriverVer   = 12/16/2026,2.4.19.0"
+    new = "DriverVer   = 12/16/2026,2.4.20.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -388,7 +393,7 @@ def patch(root: Path) -> bool:
         inf.write_text(it, encoding="utf-8", newline="\n")
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.19.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.20.0")
     return True
 
 
