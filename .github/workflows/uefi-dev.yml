@@ -1,0 +1,26 @@
+name: UEFI dev build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-uefi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Build ACPI, BootShim and Mu-Silicium DEBUG for 8, 12 and 16 GiB
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-yaml
+          /usr/bin/python3 .github/scripts/component_build.py uefi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uefi-sheng-artifacts
+          path: ${{ runner.temp }}/uefi/out_uefi/
+          if-no-files-found: error
