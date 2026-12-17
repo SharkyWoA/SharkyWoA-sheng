@@ -221,6 +221,8 @@ ADC_MODE_HIFI = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_
 """
 
 # (old, new) replacements for qcom_aud_hw.c
+DIRECT_GRAPH_PATCHES = [('    o = PutU32(buf, o, SG_CAP_STREAM_ID); o = PutU32(buf, o, CONT_CAP_STREAM_ID); o = PutU32(buf, o, 2U);\n    o = PutU32(buf, o, AR_MODULE_ID_PCM_ENC);          o = PutU32(buf, o, MIID_CAP_PCM_ENC);\n    o = PutU32(buf, o, AR_MODULE_ID_RD_SHARED_MEM_EP); o = PutU32(buf, o, MIID_CAP_RD_SHMEM);', '    o = PutU32(buf, o, SG_CAP_STREAM_ID); o = PutU32(buf, o, CONT_CAP_STREAM_ID); o = PutU32(buf, o, 1U);\n    o = PutU32(buf, o, AR_MODULE_ID_RD_SHARED_MEM_EP); o = PutU32(buf, o, MIID_CAP_RD_SHMEM);'), ('    o = PutU32(buf, o, 3U);\n    static const uint32_t miids[3] = { MIID_CAP_DMA_SRC, MIID_CAP_PCM_ENC, MIID_CAP_RD_SHMEM };\n    static const uint32_t maxIp[3] = { 0U, 1U, 1U };\n    static const uint32_t maxOp[3] = { 1U, 1U, 0U };\n    for (int i = 0; i < 3; i++) {', '    o = PutU32(buf, o, 2U);\n    static const uint32_t miids[2] = { MIID_CAP_DMA_SRC, MIID_CAP_RD_SHMEM };\n    static const uint32_t maxIp[2] = { 0U, 1U };\n    static const uint32_t maxOp[2] = { 1U, 0U };\n    for (int i = 0; i < 2; i++) {'), ('    o = PutU32(buf, o, 2U);\n    o = PutU32(buf, o, MIID_CAP_DMA_SRC); o = PutU32(buf, o, 1U); o = PutU32(buf, o, MIID_CAP_PCM_ENC);  o = PutU32(buf, o, 2U);\n    o = PutU32(buf, o, MIID_CAP_PCM_ENC); o = PutU32(buf, o, 1U); o = PutU32(buf, o, MIID_CAP_RD_SHMEM); o = PutU32(buf, o, 2U);', '    o = PutU32(buf, o, 1U);\n    o = PutU32(buf, o, MIID_CAP_DMA_SRC); o = PutU32(buf, o, 1U); o = PutU32(buf, o, MIID_CAP_RD_SHMEM); o = PutU32(buf, o, 2U);'), ('    /* Configure PCM_ENC output format (48kHz 16-bit 2ch interleaved) & RD_SH_MEM_EP cfg */\n    uint8_t pfmt[96]; RtlZeroMemory(pfmt, sizeof(pfmt));\n    k = 16U;\n    k = PutU32(pfmt, k, MIID_CAP_PCM_ENC); k = PutU32(pfmt, k, PARAM_ID_PCM_OUTPUT_FORMAT_CFG);\n    k = PutU32(pfmt, k, 32U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 1U); k = PutU32(pfmt, k, MEDIA_FMT_ID_PCM); k = PutU32(pfmt, k, 20U);\n    k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 1U); k = PutU16(pfmt, k, 16U); k = PutU16(pfmt, k, 15U);\n    k = PutU16(pfmt, k, 1U);  k = PutU16(pfmt, k, 1U /* PCM_INTERLEAVED */); k = PutU16(pfmt, k, 0U); k = PutU16(pfmt, k, 2U);\n    pfmt[k++] = 1U; pfmt[k++] = 2U; k += 2U;\n\n    k = PutU32(pfmt, k, MIID_CAP_RD_SHMEM); k = PutU32(pfmt, k, AR_PARAM_ID_RD_SH_MEM_CFG);\n    k = PutU32(pfmt, k, 8U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 1U /* num_frames_per_buffer */);\n    k = PutU32(pfmt, k, 0U /* metadata_control_flags */);\n    PutU32(pfmt, 12U, k - 16U);\n    if (!GprSendSync(g, APM_MODULE_INSTANCE_ID, CLIENT_GPR_PORT, 0x33U, APM_CMD_SET_CFG, pfmt, k, 0U)) {\n        QcomAudLogFmt("[MIC] AR PCM_ENC/RD_SHMEM SET_CFG failed\\r\\n");\n        return FALSE;\n    }', '    /* RD_SH_MEM_EP cfg only: CODEC_DMA_SOURCE writes directly (no PCM_CNV/PCM_ENC) */\n    uint8_t pfmt[96]; RtlZeroMemory(pfmt, sizeof(pfmt));\n    k = 16U;\n    k = PutU32(pfmt, k, MIID_CAP_RD_SHMEM); k = PutU32(pfmt, k, AR_PARAM_ID_RD_SH_MEM_CFG);\n    k = PutU32(pfmt, k, 8U); k = PutU32(pfmt, k, 0U);\n    k = PutU32(pfmt, k, 480U /* num_frames_per_buffer = 10ms @ 48kHz */);\n    k = PutU32(pfmt, k, 0U /* metadata_control_flags */);\n    PutU32(pfmt, 12U, k - 16U);\n    if (!GprSendSync(g, APM_MODULE_INSTANCE_ID, CLIENT_GPR_PORT, 0x33U, APM_CMD_SET_CFG, pfmt, k, 0U)) {\n        QcomAudLogFmt("[MIC] AR RD_SHMEM SET_CFG failed\\r\\n");\n        return FALSE;\n    }')]
+
 NO_PCM_CNV = True  # experiment: bypass PCM_CNV and keep the base ENC->SHMEM graph
 
 AUD_HW_PATCHES = [
@@ -351,8 +353,15 @@ def patch(root: Path) -> bool:
     at = a.read_text(encoding="utf-8").replace("\r\n", "\n")
     changed = False
     if NO_PCM_CNV:
-        # keep base graph CODEC_DMA_SOURCE -> PCM_ENC -> RD_SH_MEM; only bump RD_SH_MEM frames 1 -> 480
+        # experiment: direct CODEC_DMA_SOURCE -> RD_SH_MEM (no PCM_CNV, no PCM_ENC)
         patches = [p for p in AUD_HW_PATCHES if "MIID_CAP_PCM_CNV" not in p[1] and "fmtMiids" not in p[1]]
+        for old, new in DIRECT_GRAPH_PATCHES:
+            if new in at:
+                continue
+            if old not in at:
+                raise SystemExit(f"direct graph anchor not found: {old[:80]}...")
+            at = at.replace(old, new, 1)
+            changed = True
         frames_old = "    k = PutU32(pfmt, k, 1U /* num_frames_per_buffer */);"
         frames_new = "    k = PutU32(pfmt, k, 480U /* num_frames_per_buffer = 10ms @ 48kHz */);"
         if frames_new not in at:
