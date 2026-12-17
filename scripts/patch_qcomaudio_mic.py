@@ -76,38 +76,46 @@ MICB_NOISE_BLOCK = """    /* SM8550 vendor wcd938x_enable_micbias() also sets TE
     (void)qcom_mic_swr_update(m, dev, WCD938X_MICB4_TEST_CTL_2, 0x01U, 0x01U);
 """
 
-NEW_PORT_FUNC = r'''/* ---- SoundWire Bank Switch Helper (mainline sheng: both WCD938x TX ports -> Master DIN DP2) ---- */
+NEW_PORT_FUNC = r'''/* ---- SoundWire Bank Switch Helper (Master DIN DP3/DP4 + Slave DP1/DP2) ---- */
 static int mic_swr_configure_ports_and_switch(QCOM_MIC_CTX *m, uint8_t enable) {
     uint8_t dev = m->wcd_dev_num;
     uint8_t next_bank = (uint8_t)(m->cur_bank ^ 1U);
 
     /*
-     * mainline sm8550-xiaomi-sheng.dts:
-     *   &swr2 { wcd_tx { qcom,tx-port-mapping = <2 2 3 4>; }; };
-     *   swr2 pconfig port2: si=1, off1=0, off2=0, lane_ctrl=2
-     *   routing: ADC1_OUTPUT -> TX SWR_INPUT0, ADC4_OUTPUT -> TX SWR_INPUT1
-     * Both WCD938x slave TX ports (port1 ADC1, port2 ADC4) map onto master DIN port 2.
+     * Stock sheng Android mixer_paths_kalama_mtp.xml:
+     *   main mic  AMIC1/ADC1 -> ADC1 ChMap SWRM_TX2_CH1, TX SMIC MUX SWR_MIC4
+     *   top  mic  AMIC5/ADC4 -> ADC4 ChMap SWRM_TX3_CH2, TX SMIC MUX SWR_MIC9
+     * WCD938x slave ports: port1 = ADC1/2, port2 = ADC3/4.
+     * HyperOS logical SWRM_TX2/TX3 map to physical master DIN ports 3/4, so
+     * master port 3 receives ADC1 on channel 1 and port 4 receives ADC4 on channel 2.
      */
     const uint8_t  si   = 1U;
     const uint8_t  off1 = 0U;
     const uint8_t  off2 = 0U;
-    const uint8_t  lane = 2U;
 
     /* 1. Prepare next bank frame shape on master (qcom_swrm_pre_bank_switch) */
     mic_upd32(m, QMIC_REG_SWR_TX, SWRM_MCP_FRAME_CTRL_BANK_ADDR(next_bank), 0xFFU, SWRM_FRAME_50X16);
 
-    /* 2. Master DIN Port 2: both channels (0x03), lane 2 */
-    mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_BLOCK_CTRL_1(2U), 0U /* bps - 1 = 0 */);
-    uint32_t pctrl = ((uint32_t)off1 << 8) | ((uint32_t)off2 << 16) | (uint32_t)si;
-    if (enable) pctrl |= (0x03U << 24);
-    mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_CTRL_BANK(2U, next_bank), pctrl);
-    mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_CTRL_2_BANK(2U, next_bank), lane);
-    mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_HCTRL_BANK(2U, next_bank), 0xF0U);
+    /* 2. Master DIN Port 3 (ADC1 channel 1, lane 1) and Port 4 (ADC4 channel 2, lane 2) */
+    static const struct { uint8_t port; uint8_t ch_mask; uint8_t lane; } kMasterPorts[2] = {
+        { 3U, 0x01U, 1U },
+        { 4U, 0x02U, 2U },
+    };
+    for (uint32_t i = 0; i < 2U; i++) {
+        uint8_t mp = kMasterPorts[i].port;
+        uint8_t cm = enable ? kMasterPorts[i].ch_mask : 0x00U;
+        mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_BLOCK_CTRL_1(mp), 0U /* bps - 1 = 0 */);
+        uint32_t pctrl = ((uint32_t)off1 << 8) | ((uint32_t)off2 << 16) | (uint32_t)si;
+        if (enable) pctrl |= ((uint32_t)cm << 24);
+        mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_CTRL_BANK(mp, next_bank), pctrl);
+        mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_CTRL_2_BANK(mp, next_bank), kMasterPorts[i].lane);
+        mic_wr32(m, QMIC_REG_SWR_TX, SWRM_DPn_PORT_HCTRL_BANK(mp, next_bank), 0xF0U);
+    }
 
-    /* 3. WCD938x Slave TX Port 1 (ADC1 ch1) and Port 2 (ADC4 ch2), both on lane 2 */
-    static const struct { uint8_t port; uint8_t ch_mask; } kSlavePorts[2] = {
-        { 1U /* WCD938X_ADC_1_2_PORT */, 0x01U },
-        { 2U /* WCD938X_ADC_3_4_PORT */, 0x02U },
+    /* 3. WCD938x Slave TX Port 1 (ADC1 channel 1, lane 1) and Port 2 (ADC4 channel 2, lane 2) */
+    static const struct { uint8_t port; uint8_t ch_mask; uint8_t lane; } kSlavePorts[2] = {
+        { 1U /* WCD938X_ADC_1_2_PORT */, 0x01U, 1U },
+        { 2U /* WCD938X_ADC_3_4_PORT */, 0x02U, 2U },
     };
     for (uint32_t i = 0; i < 2U; i++) {
         uint8_t sp = kSlavePorts[i].port;
@@ -119,7 +127,7 @@ static int mic_swr_configure_ports_and_switch(QCOM_MIC_CTX *m, uint8_t enable) {
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_OFFSETCTRL1(sp, next_bank), off1);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_OFFSETCTRL2(sp, next_bank), off2);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_HCTRL(sp, next_bank), 0x0FU /* (hstart=0 << 4) | hstop=0xF */);
-        (void)qcom_mic_swr_write(m, dev, SDW_DPN_LANECTRL(sp, next_bank), lane);
+        (void)qcom_mic_swr_write(m, dev, SDW_DPN_LANECTRL(sp, next_bank), kSlavePorts[i].lane);
         (void)qcom_mic_swr_write(m, dev, SDW_DPN_CHANNELEN(sp, next_bank), cm);
     }
 
@@ -145,15 +153,15 @@ OLD_ROUTING_RE = re.compile(
     re.S,
 )
 
-NEW_ROUTING = r'''    /* 4. LPASS TX Macro (0x06AE0000) Decimator 0 & 1 (mainline sheng routing):
-     *    DEC0 (channel 0) <- SWR_MIC0 / TX SWR_INPUT0 = ADC1 / AMIC1 main mic
-     *    DEC1 (channel 1) <- SWR_MIC1 / TX SWR_INPUT1 = ADC4 / AMIC5 top mic
-     *    CFG1=1 selects SWR_MIC; CFG0=1 -> SWR_MIC0, CFG0=2 -> SWR_MIC1.
+NEW_ROUTING = r'''    /* 4. LPASS TX Macro (0x06AE0000) Decimator 0 & 1:
+     *    DEC0 (channel 0) <- SWR_MIC4 (master port3 ch1 = ADC1 / AMIC1 main mic)
+     *    DEC1 (channel 1) <- SWR_MIC9 (master port4 ch2 = ADC4 / AMIC5 top mic)
+     *    CFG1=1 selects SWR_MIC; CFG0 is the SWR_MICn input index (SWR_MIC4=5, SWR_MIC9=10).
      */
     mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG1(0U), 0x03U, 0x01U);
-    mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG0(0U), 0x0FU, 0x01U);
+    mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG0(0U), 0x0FU, 0x05U);
     mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG1(1U), 0x03U, 0x01U);
-    mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG0(1U), 0x0FU, 0x02U);
+    mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG0(1U), 0x0FU, 0x0AU);
 '''
 
 TX_HPF_OLD = """    /* Configure DEC0 & DEC1: AMIC (bit 7 = 0), HPF 150Hz (bits [6:5] = 2), NORMAL mode, muted during startup */
@@ -215,8 +223,8 @@ ADC_MODE_HIFI = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_
 # (old, new) replacements for qcom_aud_hw.c
 NO_PCM_CNV = True  # experiment: bypass PCM_CNV and keep the base ENC->SHMEM graph
 
-# Sampling-chain fix: raw PCM capture does not need the PCM_ENC encoder stage.
-# Route CODEC_DMA_SOURCE -> PCM_CNV (48 kHz/16-bit/2ch converter) -> RD_SHARED_MEM.
+# Sampling-chain test: raw PCM capture without the PCM_ENC encoder stage.
+# CODEC_DMA_SOURCE -> PCM_CNV (48 kHz/16-bit/2ch converter) -> RD_SHARED_MEM.
 CNV_ONLY = True
 
 AUD_HW_PATCHES = [
@@ -327,7 +335,7 @@ def patch(root: Path) -> bool:
         print(f"[patch] SoundWire port mapping already rewritten in {c}")
 
     # TX macro decimator input routing.
-    if "DEC0 (channel 0) <- SWR_MIC0" not in ct:
+    if "DEC0 (channel 0) <- SWR_MIC4" not in ct:
         replaced, n = OLD_ROUTING_RE.subn(NEW_ROUTING, ct, count=1)
         if n != 1:
             raise SystemExit(f"TX macro routing anchor not found in {c}")
