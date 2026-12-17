@@ -221,6 +221,8 @@ ADC_MODE_HIFI = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_
 """
 
 # (old, new) replacements for qcom_aud_hw.c
+NO_PCM_CNV = True  # experiment: bypass PCM_CNV and keep the base ENC->SHMEM graph
+
 AUD_HW_PATCHES = [
     (
         "#define MIID_CAP_RD_SHMEM        0x00006022U",
@@ -345,10 +347,22 @@ def patch(root: Path) -> bool:
 
     c.write_text(ct, encoding="utf-8", newline="\n")
 
-    # --- qcom_aud_hw.c: add the missing PCM_CNV converter to the capture graph ---
+    # --- qcom_aud_hw.c: capture graph tweaks ---
     at = a.read_text(encoding="utf-8").replace("\r\n", "\n")
     changed = False
-    for old, new in AUD_HW_PATCHES:
+    if NO_PCM_CNV:
+        # keep base graph CODEC_DMA_SOURCE -> PCM_ENC -> RD_SH_MEM; only bump RD_SH_MEM frames 1 -> 480
+        patches = [p for p in AUD_HW_PATCHES if "MIID_CAP_PCM_CNV" not in p[1] and "fmtMiids" not in p[1]]
+        frames_old = "    k = PutU32(pfmt, k, 1U /* num_frames_per_buffer */);"
+        frames_new = "    k = PutU32(pfmt, k, 480U /* num_frames_per_buffer = 10ms @ 48kHz */);"
+        if frames_new not in at:
+            if frames_old not in at:
+                raise SystemExit("base num_frames_per_buffer anchor not found")
+            at = at.replace(frames_old, frames_new, 1)
+            changed = True
+    else:
+        patches = AUD_HW_PATCHES
+    for old, new in patches:
         if new in at:
             continue
         if old not in at:
@@ -357,7 +371,7 @@ def patch(root: Path) -> bool:
         changed = True
     if changed:
         a.write_text(at, encoding="utf-8", newline="\n")
-        print(f"[patch] added PCM_CNV to AudioReach capture graph in {a}")
+        print(f"[patch] capture graph updated (NO_PCM_CNV={NO_PCM_CNV}) in {a}")
 
     # --- INF version bump ---
     it = inf.read_text(encoding="utf-8")
