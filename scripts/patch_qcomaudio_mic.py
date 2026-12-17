@@ -154,12 +154,12 @@ OLD_ROUTING_RE = re.compile(
 )
 
 NEW_ROUTING = r'''    /* 4. LPASS TX Macro (0x06AE0000) Decimator 0 & 1:
-     *    DEC0 (channel 0) <- SWR_MIC9 (master port4 ch2 = ADC4 / AMIC5 top mic; diagnostic)
-     *    DEC1 (channel 1) <- SWR_MIC9 (diagnostic: duplicate top mic; main mic unused)
+     *    DEC0 (channel 0) <- SWR_MIC4 (master port3 ch1 = ADC1 / AMIC1 main mic)
+     *    DEC1 (channel 1) <- SWR_MIC9 (master port4 ch2 = ADC4 / AMIC5 top mic)
      *    CFG1=1 selects SWR_MIC; CFG0 is the SWR_MICn input index (SWR_MIC4=5, SWR_MIC9=10).
      */
     mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG1(0U), 0x03U, 0x01U);
-    mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG0(0U), 0x0FU, 0x0AU);
+    mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG0(0U), 0x0FU, 0x05U);
     mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG1(1U), 0x03U, 0x01U);
     mic_upd32(m, QMIC_REG_TX_MACRO, CDC_TX_INP_MUX_ADC_MUXn_CFG0(1U), 0x0FU, 0x0AU);
 '''
