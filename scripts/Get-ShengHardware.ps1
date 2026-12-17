@@ -209,7 +209,7 @@ function Get-ShengDdrInventory([string[]]$Lines) {
     # unmodified Type 17 values in Memory and never convert a plan to MT/s.
     $ddr = [ordered]@{
         Mr5 = $null; DeviceType = $null; ReportedChannels = $null; ReportedRows = $null
-        IdentityStatus = $null; MaxPlanKHz = $null; UsedRows = $null
+        IdentityStatus = $null; EstimatedRateMTs = $null; MaxPlanKHz = $null; UsedRows = $null
         ZeroRows = $null; OutOfRangeRows = $null; PlanNotes = @()
     }
     foreach ($line in $Lines) {
@@ -218,6 +218,8 @@ function Get-ShengDdrInventory([string[]]$Lines) {
             $ddr.ReportedChannels = [int]$Matches[3]; $ddr.ReportedRows = [int]$Matches[4]
         } elseif ($line -match '^DDR: (MR5 applied to Type 17|unknown MR5|unsupported memory type|retained platform manufacturer)$') {
             $ddr.IdentityStatus = $Matches[1]
+        } elseif ($line -match '^DDR: Type 17 plan estimate ([0-9]{1,5}) MT/s$') {
+            $ddr.EstimatedRateMTs = [int]$Matches[1]
         } elseif ($line -match '^DDR: plan kHz max=([0-9]{1,7}) used=([0-9]{1,2}) zero=([0-9]{1,2}) bad=([0-9]{1,2})$') {
             $ddr.UsedRows = [int]$Matches[2]; $ddr.ZeroRows = [int]$Matches[3]; $ddr.OutOfRangeRows = [int]$Matches[4]
             if ($ddr.UsedRows -gt 0 -and [int]$Matches[1] -gt 0) { $ddr.MaxPlanKHz = [int]$Matches[1] }
@@ -273,7 +275,15 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     $plan = if ($probe.DeviceType -in 8,9 -and $probe.MaxPlanKHz -gt 0) { "$($probe.MaxPlanKHz / 1000) MHz" }
     New-Field Memory 'Maximum plan frequency' $plan 'SMEM enabled entries'
     $rate = if ($ram.ConfiguredClockSpeed -gt 0 -and $ram.ConfiguredClockSpeed -lt 65535) { "$($ram.ConfiguredClockSpeed) MT/s" }
-    New-Field Memory 'Configured transfer rate' $rate 'SMBIOS Type 17'
+    $rateSource = 'SMBIOS Type 17'
+    if ($probe.EstimatedRateMTs -gt 0 -and $ram.ConfiguredClockSpeed -eq $probe.EstimatedRateMTs) {
+        $rateSource = 'UEFI test estimate from plan, not measured'
+    }
+    New-Field Memory 'Configured transfer rate' $rate $rateSource
+    $arrays = @($Inventory.MemoryArray | Where-Object { $_.Use -eq 3 -and $_.MemoryDevices -gt 0 })
+    if ($arrays.Count -eq 1 -and $ram.Capacity -gt 0) {
+        New-Field Memory 'Devices populated' "1 / $($arrays[0].MemoryDevices)" 'SMBIOS onboard devices, no removable slots'
+    }
     New-Field Memory 'Module Manuf.' $vendor 'SMBIOS Type 17 manufacturer'
     New-Field Memory 'Part Number' $part 'SMBIOS Type 17 part number'
     New-Field Memory 'Week/Year' $null 'Manufacturing date unavailable in SMEM 603'
@@ -311,7 +321,7 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
 
 $system = Get-CimInstance Win32_ComputerSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object Name,MaxClockSpeed,CurrentClockSpeed,NumberOfCores,NumberOfLogicalProcessors,Family,L2CacheSize,L3CacheSize
-$memoryProperties = @('Manufacturer','Capacity','Speed','ConfiguredClockSpeed','SMBIOSMemoryType','DataWidth','TotalWidth','DeviceLocator','BankLabel','PartNumber')
+$memoryProperties = @('Manufacturer','Capacity','Speed','ConfiguredClockSpeed','SMBIOSMemoryType','DataWidth','TotalWidth','DeviceLocator','BankLabel','PartNumber','FormFactor','MemoryType')
 if ($IncludeMemorySerial) { $memoryProperties += 'SerialNumber' }
 $hardware = [ordered]@{
     System = $system | Select-Object Manufacturer,Model,SystemFamily,SystemSKUNumber,SystemType
@@ -321,6 +331,7 @@ $hardware = [ordered]@{
     CpuFrequency = Get-ShengCpuInventory
     Cache = @(Get-CimInstance Win32_CacheMemory | Select-Object Purpose,InstalledSize,MaxCacheSize,Associativity)
     Memory = @(Get-CimInstance Win32_PhysicalMemory | Select-Object -Property $memoryProperties)
+    MemoryArray = @(Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction SilentlyContinue | Select-Object MemoryDevices,Use,Location)
     DdrProbe = Get-ShengDdrInventory -Lines $system.OEMStringArray
     Display = @(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate,Status,ConfigManagerErrorCode,AdapterRAM)
     GpuMemory = Get-ShengGpuMemory

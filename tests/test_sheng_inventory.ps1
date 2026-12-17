@@ -51,6 +51,14 @@ Confirm-Field $fields 'Firmware type' 'LPDDR5'
 Confirm-Field $fields 'Maximum plan frequency' '4224 MHz'
 Confirm-Field $fields 'Configured transfer rate' $null
 if ($mock.DdrProbe.Mr5 -ne '0xFF' -or $mock.DdrProbe.UsedRows -ne 10 -or $mock.DdrProbe.ZeroRows -ne 1) { throw 'Incorrect v7 fields' }
+$mock.DdrProbe = Get-ShengDdrInventory @('DDR: SMEM 603 v7 MR5=0xFF type=8 ch=4 count=11', 'DDR: Type 17 plan estimate 8448 MT/s')
+$mock.MemoryArray = @(@{ Use=3; MemoryDevices=1 })
+$mock.Memory[0].Capacity = 12GB
+$mock.Memory[0].ConfiguredClockSpeed = 8448
+$fields = Get-ShengFields $mock
+Confirm-Field $fields 'Devices populated' '1 / 1'
+Confirm-Field $fields 'Configured transfer rate' '8448 MT/s'
+if (($fields | Where-Object Field -eq 'Configured transfer rate').Source -notlike '*estimate*') { throw 'Estimate not labeled' }
 $mock.DdrProbe=$null
 Confirm-Field (Get-ShengFields $mock) 'Firmware type' $null
 Confirm-Field (Get-ShengFields $mock) 'Channel #' 4

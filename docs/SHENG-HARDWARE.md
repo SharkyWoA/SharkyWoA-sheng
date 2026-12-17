@@ -55,6 +55,19 @@ GPU 型号与单元数参见 [Linux Adreno 目录](https://github.com/torvalds/l
 
 `Cache` 的 SMBIOS Type 7 汇总共享 L3 为 8192 KiB。在这台设备上，Windows 逻辑处理器接口为八个核心分别列出一份 8192 KiB，任务管理器合计 64 MiB。显卡为集成式 Adreno 740，WDDM 可报告 0 专用显存。`Display.AdapterRAM` 是驱动提供的兼容值，和 WDDM 分段查询可能不同。
 
+## 任务管理器内存显示测试
+
+`5aa977c` 只在 12 GB DDR 测试镜像中修改 SMBIOS。Type 16 和 Type 17 各描述一个已装配的板载内存设备。板载内存无法拆换，四通道不代表四个插槽。本版将外形从 Row of Chips 改为 Chip，类型仍按 SMBIOS 的 LPDDR5 家族编码 `0x23` 报告。Windows 可能省略某些栏目。
+
+当 SMEM 记录与已观察到的四通道计划特征匹配，且平台尚未填写速率时，测试版按最高启用频点 4224 MHz 和每周期两次传输的假设，将 8448 MT/s 写入 Type 17 的最大及配置速率。此处假设启用上限对应配置上限，**8448 MT/s 是用于测试界面显示的估算值**。它未经独立测量。固件不修改内存频率、时序或电压，也不会为不匹配的频率表指定速率。`DdrProbe.EstimatedRateMTs` 和 `HardwareFields` 中的来源可用于识别此估算。
+
+重启后可在任务管理器的“性能 → 内存”查看显示情况，并对照以下系统读数。
+
+```powershell
+Get-CimInstance Win32_PhysicalMemoryArray | Select-Object MemoryDevices,Use
+Get-CimInstance Win32_PhysicalMemory | Select-Object DeviceLocator,FormFactor,SMBIOSMemoryType,Speed,ConfiguredClockSpeed,Manufacturer
+```
+
 ## 独立 DDR 读取测试
 
 `UEFI-sheng-12gb-ddr-test.img` 只适用于 12 GB sheng 的独立 UEFI 启动布局。它在启动时只读高通 SMEM 项目 603，不修改 DDR 时钟、电压或时序，也不启用 Prime 启动调频实验。更新启动分区有无法启动的风险，测试版没有自动回退功能。
