@@ -207,9 +207,9 @@ GAIN_OLD = """    /* Analog PGA gain: +12 dB (reg val 4, 3 dB/step -> +12 dB cle
     (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH4, 0x1FU, 4U);
 """
 
-GAIN_NEW = """    /* Analog PGA gain: stock sheng Android sets ADC1/ADC4 Volume = 5 (3 dB/step). */
-    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH1, 0x1FU, 5U);
-    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH4, 0x1FU, 5U);
+GAIN_NEW = """    /* Analog PGA gain: ADC1/ADC4 Volume = 2 (0..8 experiments; 8 was noisy, 5 better). */
+    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH1, 0x1FU, 2U);
+    (void)qcom_mic_swr_update(m, dev, WCD938X_ANA_TX_CH4, 0x1FU, 2U);
 """
 
 ADC_MODE_NORMAL = """    (void)qcom_mic_swr_update(m, dev, WCD938X_DIGITAL_CDC_TX_ANA_MODE_0_1, 0xFFU, 0x03U);
