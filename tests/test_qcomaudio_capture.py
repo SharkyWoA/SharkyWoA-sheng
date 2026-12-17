@@ -32,7 +32,7 @@ class CaptureTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             patch(self.root)
         self.assertEqual(first, [p.read_bytes() for p in tracked])
-        self.assertIn(b'2.4.23.0', first[-1])
+        self.assertIn(b'2.4.24.0', first[-1])
         self.assertIn('480U /* num_frames_per_buffer', self.source)
         self.assertIn('KeSetEvent(&Hw->CapPumpTickEvent', self.source)
         start = self.source.split('NTSTATUS QcomAudHwCapStartStream(')[1].split('VOID QcomAudHwCapStopStream(')[0]
@@ -48,7 +48,15 @@ class CaptureTest(unittest.TestCase):
         def section(begin, end):
             i = self.source.index(begin)
             return self.source[i:self.source.index(end, i)]
-        code = STUBS + section('static uint32_t CapRingOffset(', 'static VOID QcomAudCapPumpThreadProc(')
+        # Pass a complete GPR response through the driver parser and queue.
+        code = STUBS + section('static uint32_t Le32(', 'static uint16_t Le16(')
+        code += 'typedef struct {\n' + section('    /* Capture RD_SH_MEM_EP_DATA_BUFFER_DONE_V2', '} GLINK_CTX;')
+        code += '} GLINK_CTX;\n'
+        code += section('static VOID OnGprPacket(GLINK_CTX *g, const uint8_t *buf, uint32_t len) {',
+                        '    if (op == DATA_CMD_RSP_WR_SH_MEM_EP_DATA_DONE_V2')
+        code += section('    if (op == AR_DATA_CMD_RSP_RD_SH_MEM_EP_DONE_V2', '    if (!g->awaiting_rsp || tok')
+        code += '}\n' + section('static BOOLEAN GlinkPopCapDone(', 'static BOOLEAN GprSendSync(')
+        code += section('static uint32_t CapRingOffset(', 'static VOID QcomAudCapPumpThreadProc(')
         code += section('VOID QcomAudHwCapGetPosition(', 'NTSTATUS QcomAudHwCapRegisterEvent(')
         code += 'static void receive(QCOM_AUD_HW *Hw, uint32_t addrLo, uint32_t dataOff, uint32_t dataSz) {\n'
         code += '    const uint32_t slotSz=1920, period=1920, nSlots=4, tokBase=0x7000; do {\n'
@@ -67,6 +75,13 @@ STUBS = r'''
 #include <string.h>
 #define QCOMAUD_BLOCK_ALIGN 4U
 #define VOID void
+#define MAX_CAP_DONE_Q 32U
+#define AR_DATA_CMD_RSP_RD_SH_MEM_EP_DONE_V2 0x05001005U
+#define BOOLEAN int
+#define FALSE 0
+#define TRUE 1
+#define GlinkLockAcquire(g) ((void)0)
+#define GlinkLockRelease(g) ((void)0)
 #define KIRQL int
 #define LONG64 int64_t
 #define ULONGLONG uint64_t
@@ -97,11 +112,24 @@ int main(void) {
     uint8_t ring[3840] = {0};
     hw.CapRingVa = ring;
     hw.CapRingSize = sizeof(ring);
+    GLINK_CTX g = {0};
     uint64_t total = 0;
     for (unsigned i = 0; i < 887; i++) {
         uint32_t slot = i % 4 * 1920, n = i ? 1920 : 576;
         for (unsigned j = 0; j < n; j++) hw.CapStageVa[slot+j] = (total+j) % 251;
-        receive(&hw, hw.CapStageDmaAddr+slot, 0, n);
+        /* rd_sh_mem_ep_api.h: data_size then timestamp_lsw, timestamp_msw,
+         * flags and num_frames. Exercise nonzero timestamps and low-word wrap. */
+        const uint64_t ts = 0xffffd8f0ULL + i * 10000ULL;
+        uint32_t packet[20] = {
+            (80U << 8) | (6U << 4), 0, 0x6022, 1, 0x7000+i%4, 0x05001005,
+            0, hw.CapStageDmaAddr+slot, 1, 123, n, (uint32_t)ts, (uint32_t)(ts >> 32),
+            0x80000000U, 1, 0, 0, 0, 0, 0
+        };
+        uint32_t addr, bytes, offset, token;
+        OnGprPacket(&g, (const uint8_t *)packet, sizeof(packet));
+        assert(GlinkPopCapDone(&g, &addr, &bytes, &offset, &token));
+        assert(token == packet[4] && addr == packet[7] && bytes == n);
+        receive(&hw, addr, offset, bytes);
         for (unsigned j = 0; j < n; j++) assert(hw.CapRingVa[(total+j)%3840] == (total+j)%251);
         total += n;
         QcomAudHwCapGetPosition(&hw, &w, &r);

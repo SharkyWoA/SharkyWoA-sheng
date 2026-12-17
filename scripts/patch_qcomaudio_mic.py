@@ -23,7 +23,7 @@ SoundWire channels.  This script:
     vendor wcd938x_enable_micbias() sequence;
   * adds the mandatory PCM_CNV stage to the AudioReach capture graph;
   * reports cyclic WaveRT positions and wakes capture on LPASS interrupts;
-  * bumps QcomAudio.inf so Windows selects the new package (2.4.23.0).
+  * bumps QcomAudio.inf so Windows selects the new package (2.4.24.0).
 """
 from __future__ import annotations
 
@@ -453,8 +453,9 @@ def patch(root: Path) -> bool:
         "DriverVer   = 12/16/2026,2.4.20.0",
         "DriverVer   = 12/16/2026,2.4.21.0",
         "DriverVer   = 12/16/2026,2.4.22.0",
+        "DriverVer   = 12/18/2026,2.4.23.0",
     )
-    new = "DriverVer   = 12/18/2026,2.4.23.0"
+    new = "DriverVer   = 12/18/2026,2.4.24.0"
     if new not in it:
         for old in old_values:
             if old in it:
@@ -465,7 +466,7 @@ def patch(root: Path) -> bool:
         inf.write_bytes(it.encode("utf-8"))
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
-        print("[patch] QcomAudio.inf DriverVer already 2.4.23.0")
+        print("[patch] QcomAudio.inf DriverVer already 2.4.24.0")
     return True
 
 
