@@ -287,6 +287,21 @@ CNV_ONLY_PATCHES = [
     ),
 ]
 
+CAP_FRAG_PATCHES = [
+    (
+        "#define QCOMAUD_CAP_STAGE_BYTES  8192U /* 4x 1920B (10ms) slots inside 8KB contiguous <4GB buffer */",
+        "#define QCOMAUD_CAP_STAGE_BYTES  32768U /* 4x 6144B (32ms) capture fragments in 32KB contiguous <4GB buffer */",
+    ),
+    (
+        "        uint32_t slotSz = QCOMAUD_10MS_BYTES; /* 1920 bytes = 10ms @ 48kHz 16-bit stereo */",
+        "        uint32_t slotSz = 6144U; /* 6144 bytes = 32ms @ 48kHz 16-bit stereo (Linux CAPTURE_MIN_PERIOD_SIZE) */",
+    ),
+    (
+        "    if (Hw->CapPeriodBytes < QCOMAUD_10MS_BYTES) Hw->CapPeriodBytes = QCOMAUD_10MS_BYTES;",
+        "    if (Hw->CapPeriodBytes < 6144U) Hw->CapPeriodBytes = 6144U;",
+    ),
+]
+
 
 def patch(root: Path) -> bool:
     h = root / "src" / "qcom_mic_hw.h"
@@ -382,6 +397,13 @@ def patch(root: Path) -> bool:
     if CNV_ONLY:
         # CODEC_DMA_SOURCE -> PCM_CNV -> RD_SHARED_MEM_EP (no PCM_ENC encoder stage)
         patches = []
+        for old, new in CAP_FRAG_PATCHES:
+            if new in at:
+                continue
+            if old not in at:
+                raise SystemExit(f"qcom_aud_hw.c capture fragment anchor not found: {old[:80]}...")
+            at = at.replace(old, new, 1)
+            changed = True
         for old, new in CNV_ONLY_PATCHES:
             if new in at:
                 continue
@@ -390,7 +412,7 @@ def patch(root: Path) -> bool:
             at = at.replace(old, new, 1)
             changed = True
         frames_old = "    k = PutU32(pfmt, k, 1U /* num_frames_per_buffer */);"
-        frames_new = "    k = PutU32(pfmt, k, 480U /* num_frames_per_buffer = 10ms @ 48kHz */);"
+        frames_new = "    k = PutU32(pfmt, k, 1536U /* num_frames_per_buffer = 32ms @ 48kHz */);"
         if frames_new not in at:
             if frames_old not in at:
                 raise SystemExit("base num_frames_per_buffer anchor not found")
