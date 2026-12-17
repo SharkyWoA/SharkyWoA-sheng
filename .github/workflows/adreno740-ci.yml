@@ -62,16 +62,16 @@ jobs:
           $inf = 'drivers/adreno740/kmd/Adreno740.inf'
           $rc = 'drivers/adreno740/kmd/src/adreno740.rc'
           $i = [System.IO.File]::ReadAllText($inf)
-          if ($i -notmatch '12/18/2026,2\.19\.6\.0') {
+          if ($i -notmatch '12/18/2026,2\.19\.7\.0') {
             if ($i -notmatch '12/15/2026,2\.19\.4\.0') { throw 'Adreno INF version anchor missing' }
-            [System.IO.File]::WriteAllText($inf, $i.Replace('DriverVer   = 12/15/2026,2.19.4.0', 'DriverVer   = 12/18/2026,2.19.6.0'))
+            [System.IO.File]::WriteAllText($inf, $i.Replace('DriverVer   = 12/15/2026,2.19.4.0', 'DriverVer   = 12/18/2026,2.19.7.0'))
           }
           $r = [System.IO.File]::ReadAllText($rc)
-          if ($r -notmatch '2\.19\.6\.0') {
+          if ($r -notmatch '2\.19\.7\.0') {
             if ($r -notmatch '2\.19\.2\.0') { throw 'Adreno RC version anchor missing' }
-            $r = $r.Replace('FILEVERSION     2,19,2,0', 'FILEVERSION     2,19,6,0')
-            $r = $r.Replace('PRODUCTVERSION  2,19,2,0', 'PRODUCTVERSION  2,19,6,0')
-            $r = $r.Replace('"2.19.2.0\0"', '"2.19.6.0\0"')
+            $r = $r.Replace('FILEVERSION     2,19,2,0', 'FILEVERSION     2,19,7,0')
+            $r = $r.Replace('PRODUCTVERSION  2,19,2,0', 'PRODUCTVERSION  2,19,7,0')
+            $r = $r.Replace('"2.19.2.0\0"', '"2.19.7.0\0"')
             [System.IO.File]::WriteAllText($rc, $r)
           }
       - name: Locate or install VS ARM64 MSVC tools
