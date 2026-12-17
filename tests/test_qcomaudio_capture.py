@@ -79,7 +79,7 @@ STUBS = r'''
 #define SignalCapNotifyEvents(a) (++notifications)
 struct clock { int QuadPart; };
 typedef struct {
-    uint8_t CapStageVa[8192], CapRingVa[3840];
+    uint8_t CapStageVa[8192], *CapRingVa;
     uint32_t CapStageDmaAddr, CapRingSize, CapLastDoneQpc;
     int64_t CapWriteBytes;
 } QCOM_AUD_HW;
@@ -94,7 +94,9 @@ int main(void) {
     hw.CapStageDmaAddr = 0x10000;
     QcomAudHwCapGetPosition(&hw, &w, &r);
     assert(w == 0 && r == 0);
-    hw.CapRingSize = sizeof(hw.CapRingVa);
+    uint8_t ring[3840] = {0};
+    hw.CapRingVa = ring;
+    hw.CapRingSize = sizeof(ring);
     uint64_t total = 0;
     for (unsigned i = 0; i < 887; i++) {
         uint32_t slot = i % 4 * 1920, n = i ? 1920 : 576;

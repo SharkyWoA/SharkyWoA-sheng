@@ -296,6 +296,7 @@ def patch(root: Path) -> bool:
     a = root / "src" / "qcom_aud_hw.c"
     inf = root / "QcomAudio.inf"
 
+    # Write UTF-8 bytes for deterministic LF on Windows and Python 3.9.
     # --- qcom_mic_hw.h: register defines for the completed io_init ---
     ht = h.read_text(encoding="utf-8").replace("\r\n", "\n")
     if "WCD938X_DIGITAL_TX_REQ_FB_CTL_0" not in ht:
@@ -303,7 +304,7 @@ def patch(root: Path) -> bool:
         if anchor not in ht:
             raise SystemExit(f"header anchor not found in {h}")
         ht = ht.replace(anchor, anchor + "\n" + DEFINES.rstrip() + "\n", 1)
-        h.write_text(ht, encoding="utf-8", newline="\n")
+        h.write_bytes(ht.encode("utf-8"))
         print(f"[patch] added WCD938X init defines to {h}")
 
     # --- qcom_mic_hw.c ---
@@ -376,7 +377,7 @@ def patch(root: Path) -> bool:
             raise SystemExit(f"ADC2/ADC4 comment anchor not found in {c}")
         print(f"[patch] updated ADC1/ADC4 routing comment in {c}")
 
-    c.write_text(ct, encoding="utf-8", newline="\n")
+    c.write_bytes(ct.encode("utf-8"))
 
     # --- qcom_aud_hw.c: capture graph tweaks ---
     at = a.read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -418,7 +419,7 @@ def patch(root: Path) -> bool:
         at = at.replace(old, new, 1)
         changed = True
     if changed:
-        a.write_text(at, encoding="utf-8", newline="\n")
+        a.write_bytes(at.encode("utf-8"))
         print(f"[patch] capture graph updated (NO_PCM_CNV={NO_PCM_CNV}) in {a}")
 
     # Apply the capture fix to the pinned submodule without changing its gitlink.
@@ -461,7 +462,7 @@ def patch(root: Path) -> bool:
                 break
         else:
             raise SystemExit(f"INF DriverVer anchor not found in {inf}")
-        inf.write_text(it, encoding="utf-8", newline="\n")
+        inf.write_bytes(it.encode("utf-8"))
         print(f"[patch] bumped QcomAudio.inf DriverVer to {new}")
     else:
         print("[patch] QcomAudio.inf DriverVer already 2.4.23.0")
