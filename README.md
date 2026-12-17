@@ -1,6 +1,6 @@
 # SharkyWoA-sheng
 
-[English](README.md) | 中文
+[English](README.en.md) | 中文
 
 > [!CAUTION]
 > **分发声明：请勿将本项目及其发布文件发布或转载至酷安，严禁使用任何中国的网盘进行分发。**
