@@ -395,7 +395,7 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     New-Field GPU 'Memory Size' $(if ($null -ne $gpu.DedicatedVideoBytes) { "$($gpu.DedicatedVideoBytes / 1MB) MiB dedicated" }) 'WDDM dedicated video memory'
     New-Field GPU 'Shared memory limit' $(if ($null -ne $gpu.SharedSystemBytes) { "$([math]::Round($gpu.SharedSystemBytes / 1GB, 2)) GiB" }) 'WDDM shared system memory limit'
     New-Field GPU 'Reported RAM clock' $(if ($gpu.ReportedMemoryHz) { "$($gpu.ReportedMemoryHz / 1000000) MHz" }) 'WDDM, fixed on older drivers'
-    New-Field GPU 'Reported RAM maximum' $(if ($gpu.ReportedMaxMemoryHz) { "$($gpu.ReportedMaxMemoryHz / 1000000) MHz" }) 'WDDM, firmware estimate on 2.19.8'
+    New-Field GPU 'Reported RAM maximum' $(if ($gpu.ReportedMaxMemoryHz) { "$($gpu.ReportedMaxMemoryHz / 1000000) MHz" }) 'WDDM, fixed sheng limit on 2.19.9'
     New-Field GPU 'Reported peak bandwidth' $(if ($gpu.ReportedPeakBytesPerSec) { "$($gpu.ReportedPeakBytesPerSec / 1000000000) GB/s" }) 'WDDM, theoretical'
     New-Field GPU 'Memory Type' $type 'Shared system RAM, platform label'
     New-Field GPU 'Memory Vendor' $vendor 'Shared system RAM manufacturer'
