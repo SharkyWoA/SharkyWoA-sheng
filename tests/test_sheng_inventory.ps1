@@ -37,7 +37,22 @@ Confirm-Field $fields 'Maximum plan frequency' $null
 Confirm-Field $fields 'Perf Level' $null
 Confirm-Field $fields 'Memory Vendor' $null
 if ($null -ne (Get-ShengDdrInventory @('DDR: SMEM 603 unavailable or unsupported (536 bytes)'))) { throw 'Accepted legacy diagnostics as v7' }
+# Observed v7 layout: one enabled zero row and a type code that differs
+# from the board label. Both sources must remain visible and independent.
+$mock.DdrProbe = Get-ShengDdrInventory @(
+    'DDR: SMEM 603 v7 MR5=0xFF type=8 ch=4 count=11', 'DDR: MR5 applied to Type 17',
+    'DDR: plan kHz max=4224000 used=10 zero=1 bad=0', 'DDR: plan kHz first=200000 last=4224000 flags=0x00')
+$mock.Memory[0].Manufacturer='Micron'
+$fields = Get-ShengFields $mock
+Confirm-Field $fields 'Module Manuf.' 'Micron'
+Confirm-Field $fields 'Memory Vendor' 'Micron'
+Confirm-Field $fields 'Type' 'LPDDR5X'
+Confirm-Field $fields 'Firmware type' 'LPDDR5'
+Confirm-Field $fields 'Maximum plan frequency' '4224 MHz'
+Confirm-Field $fields 'Configured transfer rate' $null
+if ($mock.DdrProbe.Mr5 -ne '0xFF' -or $mock.DdrProbe.UsedRows -ne 10 -or $mock.DdrProbe.ZeroRows -ne 1) { throw 'Incorrect v7 fields' }
 $mock.DdrProbe=$null
+Confirm-Field (Get-ShengFields $mock) 'Firmware type' $null
 Confirm-Field (Get-ShengFields $mock) 'Channel #' 4
 $mock.System.Model='Other'
 if (Get-ShengFields $mock) { throw 'Unexpected platform defaults' }

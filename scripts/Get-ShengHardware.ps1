@@ -264,7 +264,11 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     } else {
         New-Field Memory 'Channel #' 4 'Kalama EBI platform configuration'
     }
-    New-Field Memory 'Type' $type 'SMBIOS Type 17 bank label'
+    # The bank label is supplied by the platform. XBL can record the LPDDR5
+    # family even when the product specification lists LPDDR5X.
+    $smemType = switch ($probe.DeviceType) { 8 { 'LPDDR5' } 9 { 'LPDDR5X' } default { $null } }
+    New-Field Memory 'Type' $type 'SMBIOS Type 17 platform label'
+    New-Field Memory 'Firmware type' $smemType 'SMEM 603 device_type'
     New-Field Memory 'Frequency' $null 'No live DRAM clock counter'
     $plan = if ($probe.DeviceType -in 8,9 -and $probe.MaxPlanKHz -gt 0) { "$($probe.MaxPlanKHz / 1000) MHz" }
     New-Field Memory 'Maximum plan frequency' $plan 'SMEM enabled entries'
@@ -300,7 +304,7 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     New-Field GPU 'GPU clock request' $request 'WDDM node 0, driver target'
     New-Field GPU 'Memory Size' $(if ($null -ne $gpu.DedicatedVideoBytes) { "$($gpu.DedicatedVideoBytes / 1MB) MiB dedicated" }) 'WDDM dedicated video memory'
     New-Field GPU 'Shared memory limit' $(if ($null -ne $gpu.SharedSystemBytes) { "$([math]::Round($gpu.SharedSystemBytes / 1GB, 2)) GiB" }) 'WDDM shared system memory limit'
-    New-Field GPU 'Memory Type' $type 'Shared system RAM'
+    New-Field GPU 'Memory Type' $type 'Shared system RAM, platform label'
     New-Field GPU 'Memory Vendor' $vendor 'Shared system RAM manufacturer'
     New-Field GPU 'Memory Bus Width' $(if ($ram.DataWidth -gt 0 -and $ram.DataWidth -lt 65535) { "$($ram.DataWidth) bit" }) 'System RAM data width, SMBIOS Type 17'
 }
