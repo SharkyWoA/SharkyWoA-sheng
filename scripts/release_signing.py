@@ -34,8 +34,8 @@ class Signer:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             subprocess.run([
                 "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
-                "-sha256", "-subj", "/CN=WinShengTest2026", "-addext", "basicConstraints=critical,CA:TRUE",
-                "-addext", "keyUsage=critical,digitalSignature,keyCertSign", "-addext", "extendedKeyUsage=codeSigning",
+                "-sha256", "-subj", "/CN=WinShengTest2026", "-addext", "basicConstraints=CA:FALSE",
+                "-addext", "keyUsage=digitalSignature", "-addext", "extendedKeyUsage=codeSigning",
                 "-keyout", self.key, "-out", self.pem,
             ], check=True)
         cert = subprocess.check_output(["openssl", "x509", "-in", self.pem, "-outform", "DER"])

@@ -473,17 +473,6 @@ try {
         }
     }
 
-    # Trust the build's test-signing certificate so PnP reports the drivers as signed.
-    $pkgCerts = @(Get-ChildItem -LiteralPath 'C:\WinSheng\drivers' -Recurse -Filter 'winsheng*.cer' -File -ErrorAction SilentlyContinue)
-    foreach ($pkgCert in $pkgCerts) {
-        try {
-            Import-Certificate -FilePath $pkgCert.FullName -CertStoreLocation 'Cert:\LocalMachine\Root' -ErrorAction SilentlyContinue | Out-Null
-            Import-Certificate -FilePath $pkgCert.FullName -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' -ErrorAction SilentlyContinue | Out-Null
-        } catch {
-            Write-Host "[WARN] Could not import certificate $($pkgCert.Name): $($_.Exception.Message)"
-        }
-    }
-    if ($pkgCerts.Count -gt 0) { Write-Host "[OK] Trusted this build's signing certificate" }
     # 4. Install/upgrade all signed drivers via pnputil (Adreno740.inf LAST so a GPU restart never interrupts other drivers)
     Write-Step "[3/6] Installing/upgrading all signed ARM64 drivers via pnputil..."
     $allInfs = @(Get-ChildItem -LiteralPath 'C:\WinSheng\drivers' -Recurse -Filter '*.inf' -File | Sort-Object FullName)

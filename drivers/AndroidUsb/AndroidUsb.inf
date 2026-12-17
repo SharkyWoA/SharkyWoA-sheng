@@ -9,7 +9,7 @@ Class               = AndroidUsbDeviceClass
 ClassGuid           = {3F966BD9-FA04-4EC5-991C-D326973B5128}
 Provider            = %ProviderName%
 CatalogFile.NTarm64 = AndroidUsb.cat
-DriverVer           = 12/17/2026,1.0.0000.00001
+DriverVer           = 12/16/2026,1.0.0000.00000
 
 [SourceDisksNames]
 1 = %DiskName%,,,""

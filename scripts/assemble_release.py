@@ -109,23 +109,6 @@ def platform_tools(source, tools, work):
 
 
 
-def bump_adreno_inf_version(path):
-    """Raise the Adreno740 package revision so a freshly signed package replaces
-    an older installed package with the same upstream version."""
-    raw = path.read_bytes()
-    text = raw.decode("utf-8", errors="replace")
-    m = re.search(r"DriverVer\s*=\s*([0-9/]+),([0-9.]+)", text)
-    if not m:
-        raise SystemExit(f"DriverVer not found in {path}")
-    ver = m.group(2).split(".")
-    if not ver[-1].isdigit():
-        raise SystemExit(f"unexpected Adreno740 DriverVer {m.group(2)}")
-    ver[-1] = str(int(ver[-1]) + 1)
-    newver = ".".join(ver)
-    text = text.replace(m.group(0), f"DriverVer   = {m.group(1)},{newver}", 1)
-    path.write_bytes(text.encode("utf-8"))
-    print(f"Adreno740 DriverVer bumped {m.group(2)} -> {newver}")
-
 def drivers(args, signer, dist):
     # Deliberately ignore all upstream signatures, catalogs and unlisted files.
     for name, files in verify.REQUIRED_DRIVER_BINARIES.items():
@@ -136,8 +119,6 @@ def drivers(args, signer, dist):
         src = args.adreno_dir if name == "Adreno740" else args.modular_drivers_dir / name
         inf = "WinShengFpc.inf" if name == "FpcFingerprint" else name + ".inf"
         shutil.copyfile(src / inf, target / inf)
-        if name == "Adreno740":
-            bump_adreno_inf_version(target / inf)
         for file in files:
             if name == "FpcFingerprint" and file in FPC_STATIC:
                 continue
