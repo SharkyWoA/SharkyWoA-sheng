@@ -8,6 +8,7 @@ on:
       - 'scripts/Update-OnTablet.ps1'
       - 'scripts/WinShengInit.ps1'
       - 'scripts/Get-ShengHardware.ps1'
+      - 'tests/test_sheng_inventory.ps1'
       - 'installer/install.bat'
       - 'drivers/NovatekTouch'
       - '.github/workflows/scripts-ci.yml'
@@ -27,6 +28,7 @@ on:
       - 'scripts/Update-OnTablet.ps1'
       - 'scripts/WinShengInit.ps1'
       - 'scripts/Get-ShengHardware.ps1'
+      - 'tests/test_sheng_inventory.ps1'
       - 'installer/install.bat'
       - 'drivers/NovatekTouch'
       - '.github/workflows/scripts-ci.yml'
@@ -78,6 +80,10 @@ jobs:
           if ($info.CpuFrequency.SampleCount -ne 0 -or $null -ne $info.CpuFrequency.PrimeRequestMaxMHz) {
             throw 'Unexpected Prime request on a hosted runner'
           }
+
+      - name: Verify sheng DDR v7 and hardware field sources
+        shell: pwsh
+        run: ./tests/test_sheng_inventory.ps1
 
       - name: Checkout NovatekTouch submodule for pen & tray tool verification
         shell: pwsh

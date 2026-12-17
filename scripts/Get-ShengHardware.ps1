@@ -1,6 +1,6 @@
-# Read-only inventory for sheng. Omit serials, UUIDs, host names and network addresses.
+# Read-only inventory for sheng. Serials are private by default. Never export UUIDs, host names or network addresses.
 [CmdletBinding()]
-param([switch]$Json)
+param([switch]$Json, [switch]$FieldsOnly, [switch]$IncludeMemorySerial)
 $ErrorActionPreference = 'Stop'
 function Get-ShengCpuInventory {
     # Windows power data, firmware rating and requested EPSS votes are distinct.
@@ -148,6 +148,7 @@ namespace Sheng.Inventory {
         public sealed class Info {
             public string Name, WddmVersion;
             public long DedicatedVideoBytes, DedicatedSystemBytes, SharedSystemBytes;
+            public long? DriverNodeHz, DriverNodeMaxHz;
             public bool? RenderSupported, DisplaySupported, SoftwareDevice;
         }
         public static Info Read() {
@@ -158,7 +159,7 @@ namespace Sheng.Inventory {
                 if (D3DKMTOpenAdapterFromGdiDisplayName(ref a) != 0) return null;
                 Query q = new Query { Handle = a.Handle, Type = 3, Size = 24 }; // GETSEGMENTSIZE
                 try {
-                    q.Buffer = Marshal.AllocHGlobal(q.Size);
+                    q.Buffer = Marshal.AllocHGlobal(56); // Largest query is D3DKMT_NODE_PERFDATA.
                     if (D3DKMTQueryAdapterInfo(ref q) != 0) return null;
                     Info r = new Info { Name = d.Description, DedicatedVideoBytes = Marshal.ReadInt64(q.Buffer),
                         DedicatedSystemBytes = Marshal.ReadInt64(q.Buffer, 8), SharedSystemBytes = Marshal.ReadInt64(q.Buffer, 16) };
@@ -174,6 +175,18 @@ namespace Sheng.Inventory {
                     if (D3DKMTQueryAdapterInfo(ref q) == 0) {
                         int v = Marshal.ReadInt32(q.Buffer);
                         if (v >= 1000) r.WddmVersion = (v / 1000) + "." + (v % 1000 / 100);
+                    }
+                    // Node zero, physical adapter zero. sheng's KMD returns its last
+                    // requested frequency. Avoid the fixed ADAPTERPERFDATA RAM clock.
+                    if (r.WddmVersion != null && d.Description.IndexOf("Adreno 740", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        q.Type = 61; // KMTQAITYPE_NODEPERFDATA, WDDM 2.4+
+                        q.Size = 56;
+                        for (int off = 0; off < q.Size; off += 8) Marshal.WriteInt64(q.Buffer, off, 0);
+                        if (D3DKMTQueryAdapterInfo(ref q) == 0) {
+                            long hz = Marshal.ReadInt64(q.Buffer, 8), max = Marshal.ReadInt64(q.Buffer, 16);
+                            if (max > 0) r.DriverNodeMaxHz = max;
+                            if (hz > 0 && (max <= 0 || hz <= max)) r.DriverNodeHz = hz;
+                        }
                     }
                     return r;
                 } finally {
@@ -191,8 +204,111 @@ namespace Sheng.Inventory {
     } catch { Write-Verbose 'WDDM memory information unavailable.' }
 }
 
+function Get-ShengDdrInventory([string[]]$Lines) {
+    # Read only the dedicated test firmware's Type 11 diagnostics. Keep the
+    # unmodified Type 17 values in Memory and never convert a plan to MT/s.
+    $ddr = [ordered]@{
+        Mr5 = $null; DeviceType = $null; ReportedChannels = $null; ReportedRows = $null
+        IdentityStatus = $null; MaxPlanKHz = $null; UsedRows = $null
+        ZeroRows = $null; OutOfRangeRows = $null; PlanNotes = @()
+    }
+    foreach ($line in $Lines) {
+        if ($line -match '^DDR: SMEM 603 v7 MR5=(0x[0-9A-F]{2}) type=([0-9]{1,3}) ch=([0-9]{1,3}) count=([0-9]{1,3})$') {
+            $ddr.Mr5 = $Matches[1]; $ddr.DeviceType = [int]$Matches[2]
+            $ddr.ReportedChannels = [int]$Matches[3]; $ddr.ReportedRows = [int]$Matches[4]
+        } elseif ($line -match '^DDR: (MR5 applied to Type 17|unknown MR5|unsupported memory type|retained platform manufacturer)$') {
+            $ddr.IdentityStatus = $Matches[1]
+        } elseif ($line -match '^DDR: plan kHz max=([0-9]{1,7}) used=([0-9]{1,2}) zero=([0-9]{1,2}) bad=([0-9]{1,2})$') {
+            $ddr.UsedRows = [int]$Matches[2]; $ddr.ZeroRows = [int]$Matches[3]; $ddr.OutOfRangeRows = [int]$Matches[4]
+            if ($ddr.UsedRows -gt 0 -and [int]$Matches[1] -gt 0) { $ddr.MaxPlanKHz = [int]$Matches[1] }
+        } elseif ($line -match '^DDR: plan kHz first=[0-9]{1,7} last=[0-9]{1,7} flags=0x([0-9A-F]{2})$') {
+            $flags = [Convert]::ToInt32($Matches[1],16)
+            if ($flags -band 1) { $ddr.PlanNotes += 'Enabled slot beyond reported count' }
+            if ($flags -band 2) { $ddr.PlanNotes += 'Enable byte greater than one' }
+            if ($flags -band 4) { $ddr.PlanNotes += 'Duplicate or descending frequency' }
+        }
+    }
+    if ($null -eq $ddr.Mr5) { return $null }
+    [pscustomobject]$ddr
+}
+
+function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
+    # Do not apply sheng constants to a PC running the inventory script.
+    if ($Inventory.System.Manufacturer -ne 'Xiaomi' -or $Inventory.System.Model -ne 'Pad 6S Pro 12.4' -or
+        $Inventory.Processor.Name -notmatch 'Snapdragon.*8 Gen 2') { return }
+    function New-Field($Group, $Field, $Value, $Source) {
+        [pscustomobject][ordered]@{ Component=$Group; Field=$Field; Value=$Value; Source=$Source }
+    }
+    function Read-Label($Value) {
+        $text = ([string]$Value).Trim()
+        if ($text -notmatch '^(|0+|F{8,}|Unknown|Not Specified|Default string|N/A|None|To be filled by O\.E\.M\.)$') { return $text }
+        return $null
+    }
+    New-Field CPU 'Architecture' 'Armv9-A / AArch64' 'Kryo core families'
+    New-Field CPU 'Fab' 'TSMC' 'Snapdragon 8 Gen 2 specification'
+    New-Field CPU 'Technology' '4 nm' 'Xiaomi platform specification'
+    New-Field CPU 'Model' 'Qualcomm Snapdragon 8 Gen 2 (SM8550)' 'sheng platform'
+    New-Field CPU 'Cores' '1x X3, 2x A715, 2x A710, 3x A510' 'Cortex CPU topology'
+    New-Field CPU 'Prime maximum OPP' '3187.2 MHz' 'sheng device tree'
+    New-Field CPU 'Windows maximum' $(if ($Inventory.Processor.MaxClockSpeed) { "$($Inventory.Processor.MaxClockSpeed) MHz" }) 'Win32_Processor'
+    New-Field CPU 'TDP' $null 'No published per-CPU rating'
+
+    $ram = if ($Inventory.Memory.Count -eq 1) { $Inventory.Memory[0] }
+    $probe = $Inventory.DdrProbe
+    $vendor = Read-Label $ram.Manufacturer
+    $part = Read-Label $ram.PartNumber
+    $type = Read-Label $ram.BankLabel
+    $channels = $probe.ReportedChannels
+    if ($probe.DeviceType -in 8,9 -and $channels -ge 1 -and $channels -le 8) {
+        New-Field Memory 'Channel #' $channels 'SMEM 603 v7'
+    } else {
+        New-Field Memory 'Channel #' 4 'Kalama EBI platform configuration'
+    }
+    New-Field Memory 'Type' $type 'SMBIOS Type 17 bank label'
+    New-Field Memory 'Frequency' $null 'No live DRAM clock counter'
+    $plan = if ($probe.DeviceType -in 8,9 -and $probe.MaxPlanKHz -gt 0) { "$($probe.MaxPlanKHz / 1000) MHz" }
+    New-Field Memory 'Maximum plan frequency' $plan 'SMEM enabled entries'
+    $rate = if ($ram.ConfiguredClockSpeed -gt 0 -and $ram.ConfiguredClockSpeed -lt 65535) { "$($ram.ConfiguredClockSpeed) MT/s" }
+    New-Field Memory 'Configured transfer rate' $rate 'SMBIOS Type 17'
+    New-Field Memory 'Module Manuf.' $vendor 'SMBIOS Type 17 manufacturer'
+    New-Field Memory 'Part Number' $part 'SMBIOS Type 17 part number'
+    New-Field Memory 'Week/Year' $null 'Manufacturing date unavailable in SMEM 603'
+    if ($ShowMemorySerial) {
+        New-Field Memory 'Serial Number' (Read-Label $ram.SerialNumber) 'SMBIOS Type 17 serial number'
+    } else {
+        New-Field Memory 'Serial Number' $null 'Private, use -IncludeMemorySerial locally'
+    }
+
+    $gpu = $Inventory.GpuMemory
+    if ($gpu.Name -notmatch 'Adreno 740' -or $gpu.SoftwareDevice -eq $true) { return }
+    # hw.c g_Sm8550GpuOppHz / g_Sm8550GpuOppLvl, plus the GMU idle vote.
+    $levels = [long[]]@(124800000,220000000,295000000,348000000,401000000,475000000,550000000,615000000,680000000)
+    $level = [array]::IndexOf($levels, [long]$gpu.DriverNodeHz) + 1
+    $request = if ($gpu.DriverNodeHz -gt 0) { "$($gpu.DriverNodeHz / 1000000) MHz" }
+    New-Field GPU 'Model' $gpu.Name 'Primary WDDM adapter'
+    New-Field GPU 'Perf Level' $(if ($level -gt 0) { "GMU $level" }) 'Mapped from the driver frequency request'
+    New-Field GPU 'Board Manuf.' $Inventory.Board.Manufacturer 'Integrated GPU, system board'
+    New-Field GPU 'Code Name' 'C510v2 / A7xx Gen 2' 'Linux Adreno catalog (0x43050A01)'
+    New-Field GPU 'Technology' 'TSMC 4 nm' 'Integrated SM8550 process'
+    New-Field GPU 'ROPs/TMUs' $null 'No verified unit counts'
+    New-Field GPU 'Revision' $null 'No silicon stepping query'
+    New-Field GPU 'GMU chip ID' '0x07020100' 'Linux target ID, not a stepping reading'
+    New-Field GPU 'TDP' $null 'No published per-GPU rating'
+    New-Field GPU 'Cores' '6 SP' 'Mesa FD740 shader processor blocks'
+    New-Field GPU 'Shader ALU model' '1536 ALUs' 'Mesa counter model, 6 x 2 x 128'
+    New-Field GPU 'Shader/SoC' $null 'No separate shader or SoC clock counter'
+    New-Field GPU 'GPU clock request' $request 'WDDM node 0, driver target'
+    New-Field GPU 'Memory Size' $(if ($null -ne $gpu.DedicatedVideoBytes) { "$($gpu.DedicatedVideoBytes / 1MB) MiB dedicated" }) 'WDDM dedicated video memory'
+    New-Field GPU 'Shared memory limit' $(if ($null -ne $gpu.SharedSystemBytes) { "$([math]::Round($gpu.SharedSystemBytes / 1GB, 2)) GiB" }) 'WDDM shared system memory limit'
+    New-Field GPU 'Memory Type' $type 'Shared system RAM'
+    New-Field GPU 'Memory Vendor' $vendor 'Shared system RAM manufacturer'
+    New-Field GPU 'Memory Bus Width' $(if ($ram.DataWidth -gt 0 -and $ram.DataWidth -lt 65535) { "$($ram.DataWidth) bit" }) 'System RAM data width, SMBIOS Type 17'
+}
+
 $system = Get-CimInstance Win32_ComputerSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object Name,MaxClockSpeed,CurrentClockSpeed,NumberOfCores,NumberOfLogicalProcessors,Family,L2CacheSize,L3CacheSize
+$memoryProperties = @('Manufacturer','Capacity','Speed','ConfiguredClockSpeed','SMBIOSMemoryType','DataWidth','TotalWidth','DeviceLocator','BankLabel','PartNumber')
+if ($IncludeMemorySerial) { $memoryProperties += 'SerialNumber' }
 $hardware = [ordered]@{
     System = $system | Select-Object Manufacturer,Model,SystemFamily,SystemSKUNumber,SystemType
     Firmware = Get-CimInstance Win32_BIOS | Select-Object Manufacturer,SMBIOSBIOSVersion,SMBIOSMajorVersion,SMBIOSMinorVersion
@@ -200,7 +316,8 @@ $hardware = [ordered]@{
     Processor = $cpu
     CpuFrequency = Get-ShengCpuInventory
     Cache = @(Get-CimInstance Win32_CacheMemory | Select-Object Purpose,InstalledSize,MaxCacheSize,Associativity)
-    Memory = @(Get-CimInstance Win32_PhysicalMemory | Select-Object Manufacturer,Capacity,Speed,ConfiguredClockSpeed,SMBIOSMemoryType,DataWidth,TotalWidth,DeviceLocator,BankLabel,PartNumber)
+    Memory = @(Get-CimInstance Win32_PhysicalMemory | Select-Object -Property $memoryProperties)
+    DdrProbe = Get-ShengDdrInventory -Lines $system.OEMStringArray
     Display = @(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate,Status,ConfigManagerErrorCode,AdapterRAM)
     GpuMemory = Get-ShengGpuMemory
     Storage = @(Get-CimInstance Win32_DiskDrive | Sort-Object Size -Descending | Select-Object Model,Size,InterfaceType)
@@ -210,10 +327,16 @@ $hardware = [ordered]@{
     DevicesWithErrors = @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0' | Select-Object Name,ConfigManagerErrorCode)
     PlatformInfo = @($system.OEMStringArray | Where-Object { $_ -match '^(Platform|CPU|EPSS maximum OPP \(MHz\)|GPU|Memory|DDR|Panel|Storage interface|Wireless): ' })
 }
+$hardware.HardwareFields = @(Get-ShengFields $hardware -ShowMemorySerial:$IncludeMemorySerial)
+if ($FieldsOnly) { $hardware = [ordered]@{ HardwareFields = $hardware.HardwareFields } }
 if ($Json) { [pscustomobject]$hardware | ConvertTo-Json -Depth 5; return }
 $FormatEnumerationLimit = -1
 foreach ($item in $hardware.GetEnumerator()) {
     Write-Output "`n[$($item.Key)]"
     if ($null -eq $item.Value -or @($item.Value).Count -eq 0) { Write-Output '(none)'; continue }
+    if ($item.Key -eq 'HardwareFields') {
+        $item.Value | Format-Table Component,Field,@{Name='Value';Expression={if ($null -eq $_.Value) {'--'} else {$_.Value}}},Source -AutoSize -Wrap | Out-String -Width 140
+        continue
+    }
     $item.Value | Format-List * | Out-String -Width 160 | ForEach-Object { $_.Trim() }
 }

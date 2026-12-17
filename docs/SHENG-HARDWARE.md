@@ -1,6 +1,6 @@
 # 小米平板 6S Pro 12.4 硬件信息与频率测试
 
-`UEFI-sheng-12gb-prime-test.img` 仅供 12 GB 版 sheng 验证 Windows 启动时的 CPU 频率识别。该镜像采用 Android Boot v4 格式，不能当作单独的 FD 或双启动补丁使用。它没有实机启动验证，也没有自动恢复功能。保留现有可启动环境和恢复手段。仅查看硬件清单无需安装镜像。
+`UEFI-sheng-12gb-prime-test.img` 仅供 12 GB 版 sheng 验证 Windows 启动时的 CPU 频率识别。该镜像采用 Android Boot v4 格式，不能当作单独的 FD 或双启动补丁使用。它没有自动恢复功能。保留现有可启动环境和恢复手段。仅查看硬件清单无需安装镜像。
 
 ## 如何核对 Windows 报告值
 
@@ -11,7 +11,33 @@ Get-CimInstance Win32_Processor | Select-Object Name,MaxClockSpeed,CurrentClockS
 .\Get-ShengHardware.ps1
 ```
 
-`-Json` 参数可输出 JSON。`host-inventory.json` 是这次测试前的本机记录。请分别比较 `Processor`、`Cache`、`Memory` 和 `PlatformInfo`。内存厂商、配置速率等字段取决于平台协议是否能返回有效数据。固件无法确认的批次信息可能留空。存储列表中的多个条目可能属于同一块 UFS 芯片的不同逻辑单元。
+`-Json` 参数可输出 JSON。独立测试包中的 `current-*.json` 可用于对照刷写前的本机记录。请分别比较 `Processor`、`Cache`、`Memory` 和 `PlatformInfo`。内存厂商、配置速率等字段取决于平台协议是否能返回有效数据。固件无法确认的批次信息可能留空。存储列表中的多个条目可能属于同一块 UFS 芯片的不同逻辑单元。
+
+## 查看 CPU、内存和 GPU 字段
+
+```powershell
+.\Get-ShengHardware.ps1 -FieldsOnly
+.\Get-ShengHardware.ps1 -FieldsOnly -Json
+.\Get-ShengHardware.ps1 -FieldsOnly -IncludeMemorySerial
+```
+
+`HardwareFields` 表中的 `Value` 是记录值，`Source` 说明它来自哪个接口或规格。`--` 和 JSON 的 `null` 表示当前没有可展示的值。内存序列号默认隐藏。最后一条命令仅供本机查看，导出并分享前请移除序列号。脚本不会修改注册表、驱动或固件。CPU-Z、GPU-Z 等工具还会使用自己的芯片资料库及驱动接口，项目清单中的字段不保证出现在这些工具内。
+
+| 组件与栏目 | 取值和限制 |
+|---|---|
+| CPU Architecture、Fab、Technology、Model | Armv9-A、AArch64，台积电 4 nm，Snapdragon 8 Gen 2（SM8550）。3187.2 MHz 与 SM8550-AB 档位相符，脚本不凭最高频率断定具体料号。Windows 的 ARMv8 兼容描述保留原样。 |
+| CPU 和 GPU 的 TDP | 未找到可核验的独立热设计功耗。充电功率、驱动中的功耗估计和温控阈值不能代替 TDP。 |
+| 内存 Channel #、Frequency | 优先采用 SMEM v7 中 1 至 8 范围内的有效通道数，缺失时标明小米内核 EBI 四通道配置。实时频率、最高计划频点和配置传输率分开显示。 |
+| 内存 Module Manuf.、Part Number、Week/Year、Serial Number | 厂商、部件号和序列号取自 Windows 的内存记录。板载 LPDDR5X 未提供可读取的 SPD 生产日期，SMEM 603 也不含生产周次、完整料号或序列号。 |
+| GPU Perf Level、Shader/SoC | WDDM 节点 0 返回驱动请求的频率。`hw.c` 中 GMU 等级 2 至 9 顺序对应 220、295、348、401、475、550、615、680 MHz，空闲请求 124.8 MHz 对应等级 1。其他值留空。没有独立的着色器和 SoC 实时时钟读数。 |
+| GPU Board Manuf.、Code Name、Technology、Revision | 板厂取自主板。集成 Adreno 740 和 CPU 共用制程。项目芯片 ID `0x43050A01` 对应 Linux 的 C510v2、A7xx Gen 2，GMU 目标 ID 为 `0x07020100`。实际芯片步进未确认。 |
+| GPU Cores、ROPs/TMUs | Mesa 为 FD740 定义 6 个 SP。其性能计数模型按每个 SP 两个 USPTP、每个 USPTP 128 个 ALU 计算，合计 1536。这个模型不能直接推算 ROP 或 TMU 数量。 |
+| GPU Memory Size、Type、Vendor、Bus Width | 专用容量和共享额度分别来自 WDDM。类型、厂商和数据宽度取自共用的系统内存。3 MiB 片上 GMEM 用于分块渲染，不计入独立显存。 |
+
+规格依据包括[小米平板产品页](https://www.mi.com/global/product/xiaomi-pad-6s-pro-124/)、[小米同款 SoC 的工艺说明](https://www.mi.com/global/product/poco-f6-pro/)、[高通产品简报](https://www.qualcomm.com/content/dam/qcomm-martech/dm-assets/documents/Snapdragon-8-Gen-2-Product-Brief.pdf#page=2)和[小米内核的 EBI 配置](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/29db5d592c5b577aa9d9611da988a5e071d100dd/drivers/interconnect/qcom/kalama.c#L1822-L1828)。
+
+GPU 型号与单元数参见 [Linux Adreno 目录](https://github.com/torvalds/linux/blob/f6d1bb828be5f391126146200bc99f4b4ad0fee3/drivers/gpu/drm/msm/adreno/a7xx_catalog.c#L341-L361)、[Mesa FD740 配置](https://github.com/chaotic-cx/mesa-mirror/blob/7b63d3ca792494f5248602b75965c60463454ffe/src/freedreno/common/freedreno_devices.py#L1262-L1280)、[SP 与 CCU 的对应关系](https://github.com/chaotic-cx/mesa-mirror/blob/7b63d3ca792494f5248602b75965c60463454ffe/src/freedreno/common/freedreno_dev_info.h#L83-L87)和[性能计数模型](https://github.com/chaotic-cx/mesa-mirror/blob/7b63d3ca792494f5248602b75965c60463454ffe/src/freedreno/perfcntrs/freedreno_perfcntr.c#L401-L405)。
+
 
 ## 怎样判断频率和硬件读数
 
@@ -31,11 +57,28 @@ Get-CimInstance Win32_Processor | Select-Object Name,MaxClockSpeed,CurrentClockS
 
 ## 独立 DDR 读取测试
 
-`UEFI-sheng-12gb-ddr-test.img` 只用于 12 GB sheng 的独立 UEFI 启动布局。它未启用 Prime 启动调频实验。固件仅在启动时读取已有的高通 SMEM 区域，查询项目 603，经长度、类型、通道数和频率表校验后，将能确认的厂商写入 SMBIOS Type 17。不会修改 DDR 时钟、电压或时序。测试版未经实机验证，没有自动回退功能。
+`UEFI-sheng-12gb-ddr-test.img` 只适用于 12 GB sheng 的独立 UEFI 启动布局。它在启动时只读高通 SMEM 项目 603，不修改 DDR 时钟、电压或时序，也不启用 Prime 启动调频实验。更新启动分区有无法启动的风险，测试版没有自动回退功能。
 
-- 在 `PlatformInfo` 查看 `DDR` 开头的两行。`MR5` 为 DRAM 厂商代码。`unavailable or unsupported` 表示未找到记录或布局不匹配。这时厂商留空。旧版安装包固定写入的 SK Hynix、8533 MT/s 和 1050 mV 无法证实实物参数。
-- 频率计划中最高启用项的单位为 kHz。尚未核实控制器与数据时钟的比例，不能把这个值直接填入要求 MT/s 的 Type 17 字段。共享内存无法提供完整 SPD 时序，第三方软件的时序和部件号栏可能仍空白。
-- [高通早期 DDR 驱动定义](https://github.com/Rivko/android-firmware-qti-sdm670/blob/main/boot_images/QcomPkg/Include/api/boot/ddr_drivers.h#L96)给出了项目编号。[当前构建所用 DDRDetails.h](https://github.com/UniXNU/uefi-sheng/blob/sheng/Silicon/Qualcomm/QcomPkg/Include/Protocol/DDRDetails.h)定义了 AArch64 结构。编译时检查字段偏移，设备是否提供匹配记录需要单独验证。
+`b6d4e4e` 在实机上找到了 536 字节的记录，但整体验证失败后连同厂商信息一起丢弃。旧日志没有保存失败字段。`6ec2119` 按 v7 布局独立处理身份和频率计划，且仅在识别 LPDDR5 或 LPDDR5X 和已知 MR5 代码时补充 Type 17 厂商。已由平台填写的厂商会保留。该版本还需实机重启验证。
+
+重启进入 Windows 后，可在 PowerShell 中查看以下各项。
+
+```powershell
+$info = .\Get-ShengHardware.ps1 -Json | ConvertFrom-Json
+$info.Memory
+$info.DdrProbe
+$info.PlatformInfo | Where-Object { $_ -like 'DDR:*' }
+```
+
+- `Memory.Manufacturer` 是 Windows 从 Type 17 读取的结果。`DdrProbe.Mr5` 为固件记录的厂商代码，`0x01`、`0x06`、`0x13` 和 `0xFF` 分别对应 Samsung、SK hynix、长鑫和 Micron。`DeviceType` 为 8 或 9 时分别代表 LPDDR5 和 LPDDR5X。未知代码保留在诊断中。没有 v7 诊断时 `DdrProbe` 为空，可以从 `PlatformInfo` 区分未交接、未找到和长度不支持等情况。
+- `ReportedChannels` 和 `ReportedRows` 保留原始通道数和计划行数。固件固定检查 14 个槽位。`UsedRows`、`ZeroRows` 和 `OutOfRangeRows` 分别计数已启用的有效行、零频点和超出 1000 至 5000000 kHz 范围的行。`PlanNotes` 解释 `flags`，位值 1 表示计数范围外有启用项，2 表示启用字节大于 1，4 表示有重复或下降的频点。
+- `MaxPlanKHz` 只代表最高有效计划频点。没有有效行时留空。小米设备树中的频率表也以 kHz 表示。当前没有可靠的换算依据将其写入以 MT/s 表示的 Type 17 速率字段。该记录不提供完整 SPD 时序、模块序列号和部件号。
+
+### 数据来源
+
+- [高通 DDR 驱动](https://github.com/Rivko/android-firmware-qti-sdm670/blob/main/boot_images/QcomPkg/Include/api/boot/ddr_drivers.h#L96)给出项目编号。[构建所用 DDRDetails.h](https://github.com/UniXNU/uefi-sheng/blob/sheng/Silicon/Qualcomm/QcomPkg/Include/Protocol/DDRDetails.h)定义 AArch64 布局，编译时校验长度和字段偏移。
+- [高通 Linux SMEM 驱动](https://github.com/torvalds/linux/blob/f6d1bb828be5f391126146200bc99f4b4ad0fee3/drivers/soc/qcom/smem_dramc.c)通过长度推断结构版本，并扫描 v7 的全部 14 个频率槽位。[SM8550 的 MR5 解码示例](https://github.com/LineageOS/android_kernel_motorola_sm8550-modules/blob/e1b7dc6e6c462351535a9a3ef8cf4719af1be4d1/motorola/drivers/mmi_info/mmi_ram_info.c#L171-L226)提供了厂商代码对照。
+- [小米 sheng 的 Kalama 设备树](https://github.com/MiCode/kernel_devicetree/blob/c4e85e1569f8acbbfe8e6dd694623aa56e424c60/qcom/kalama.dtsi#L2999-L3010)和 [DCVS 单位说明](https://github.com/MiCode/kernel_devicetree/blob/c4e85e1569f8acbbfe8e6dd694623aa56e424c60/bindings/soc/qcom/qcom%2Cdcvs.txt#L24-L29)可用于对照频率计划。
 
 ## 频率测试的范围
 

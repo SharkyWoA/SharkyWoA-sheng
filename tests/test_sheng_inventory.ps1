@@ -1,0 +1,44 @@
+# Run the same read-only script on a hosted Windows runner or a real sheng.
+$ErrorActionPreference = 'Stop'
+$live = . "$PSScriptRoot/../scripts/Get-ShengHardware.ps1" -Json | ConvertFrom-Json
+if (!$live.System -or !$live.Processor -or !$live.CpuFrequency) { throw 'Incomplete inventory' }
+if ($live.Memory | Where-Object { $_.PSObject.Properties['SerialNumber'] }) { throw 'Unexpected private memory data' }
+if ($live.System.Model -ne 'Pad 6S Pro 12.4' -and $live.HardwareFields.Count) { throw 'Unexpected sheng defaults' }
+$sample = @('DDR: SMEM 603 v7 MR5=0x06 type=9 ch=2 count=0', 'DDR: MR5 applied to Type 17',
+    'DDR: plan kHz max=4224000 used=1 zero=1 bad=2', 'DDR: plan kHz first=4224000 last=4224000 flags=0x07')
+$mock = @{
+    System = @{ Manufacturer='Xiaomi'; Model='Pad 6S Pro 12.4' }
+    Board = @{ Manufacturer='Xiaomi' }
+    Processor = @{ Name='Snapdragon(TM) 8 Gen 2'; MaxClockSpeed=2924 }
+    Memory = @(@{ Manufacturer='SK hynix'; SerialNumber='TEST_ONLY'; DataWidth=64; BankLabel='LPDDR5X' })
+    GpuMemory = @{ Name='Adreno 740'; DriverNodeHz=475000000; DedicatedVideoBytes=0; SharedSystemBytes=5GB }
+    DdrProbe = Get-ShengDdrInventory $sample
+}
+if ($mock.DdrProbe.PlanNotes.Count -ne 3 -or $mock.DdrProbe.ZeroRows -ne 1 -or $mock.DdrProbe.OutOfRangeRows -ne 2) { throw 'Lost plan diagnostics' }
+function Confirm-Field($Rows, $Field, $Expected) {
+    $found = @($Rows | Where-Object { $_.Field -eq $Field })
+    if ($found.Count -ne 1 -or $found[0].Value -ne $Expected) { throw "Unexpected value for $Field" }
+}
+$fields = Get-ShengFields $mock
+Confirm-Field $fields 'Perf Level' 'GMU 6'
+Confirm-Field $fields 'Memory Size' '0 MiB dedicated'
+Confirm-Field $fields 'Memory Vendor' 'SK hynix'
+Confirm-Field $fields 'Channel #' 2
+Confirm-Field $fields 'Maximum plan frequency' '4224 MHz'
+Confirm-Field $fields 'Frequency' $null
+Confirm-Field $fields 'Serial Number' $null
+Confirm-Field (Get-ShengFields $mock -ShowMemorySerial) 'Serial Number' 'TEST_ONLY'
+$sample[2]='DDR: plan kHz max=0 used=0 zero=1 bad=0'
+$mock.DdrProbe = Get-ShengDdrInventory $sample
+$mock.GpuMemory.DriverNodeHz=123
+$mock.Memory[0].Manufacturer='Not Specified'
+$fields = Get-ShengFields $mock
+Confirm-Field $fields 'Maximum plan frequency' $null
+Confirm-Field $fields 'Perf Level' $null
+Confirm-Field $fields 'Memory Vendor' $null
+if ($null -ne (Get-ShengDdrInventory @('DDR: SMEM 603 unavailable or unsupported (536 bytes)'))) { throw 'Accepted legacy diagnostics as v7' }
+$mock.DdrProbe=$null
+Confirm-Field (Get-ShengFields $mock) 'Channel #' 4
+$mock.System.Model='Other'
+if (Get-ShengFields $mock) { throw 'Unexpected platform defaults' }
+'PASS sheng DDR v7, inventory sources and serial privacy'
