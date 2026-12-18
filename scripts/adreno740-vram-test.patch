@@ -26,6 +26,22 @@ index 3184641..1a3f792 100644
  HKLM,"SOFTWARE\Khronos\Vulkan\Drivers","%11%\freedreno_icd.aarch64.json",0x00010001,0
  HKLM,"SOFTWARE\WOW6432Node\Khronos\Vulkan\Drivers","%16425%\freedreno_icd.x86.json",0x00010001,0
  HKLM,"SOFTWARE\Khronos\OpenCL\Vendors","%11%\adreno740_opencl.dll",0x00010001,0
+diff --git a/src/a740_memory.h b/src/a740_memory.h
+index 7146803..f04c974 100644
+--- a/src/a740_memory.h
++++ b/src/a740_memory.h
+@@ -1,7 +1,9 @@
+ #pragma once
+ /* sheng 12 GB: highest enabled DDR plan entry, not a live measurement.
+  * Estimate peak bandwidth using two transfers per WCK and a 64-bit bus. */
+-#define A740_DDR_MAX_HZ (4224ULL * 1000000ULL)
++#define A740_DDR_CLOCK_HZ (4224ULL * 1000000ULL)
++/* Display the fixed effective transfer rate through WDDM frequency fields. */
++#define A740_DDR_MAX_HZ (A740_DDR_CLOCK_HZ * 2ULL)
+ /* Fixed WDDM display value. The OC field stays zero. */
+ #define A740_DDR_REPORTED_HZ A740_DDR_MAX_HZ
+-#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * 2ULL * (64ULL / 8ULL))
++#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * (64ULL / 8ULL))
 diff --git a/src/adreno740.h b/src/adreno740.h
 index c950641..832712b 100644
 --- a/src/adreno740.h
@@ -327,6 +343,23 @@ index 0000000..30c3cba
 +    if (!bytes || start > ~0ULL - bytes) return 0;
 +    return start >= SHENG_BASE + SHENG_SIZE || start + bytes <= SHENG_BASE;
 +}
+diff --git a/tests/test_memory_host.c b/tests/test_memory_host.c
+index 63861ef..9037bbe 100644
+--- a/tests/test_memory_host.c
++++ b/tests/test_memory_host.c
+@@ -3,9 +3,9 @@
+ 
+ int main(void)
+ {
+-    assert(A740_DDR_REPORTED_HZ == 4224000000ULL);
+-    assert(A740_DDR_MAX_HZ == 4224000000ULL);
+-    assert(A740_DDR_MAX_HZ * 2ULL / 1000000ULL == 8448ULL);
++    assert(A740_DDR_REPORTED_HZ == 8448000000ULL);
++    assert(A740_DDR_MAX_HZ == 8448000000ULL);
++    assert(A740_DDR_CLOCK_HZ * 2ULL / 1000000ULL == 8448ULL);
+     assert(A740_DDR_PEAK_BYTES_PER_SEC == 67584000000ULL);
+     return 0;
+ }
 diff --git a/tests/test_sheng_dmi_host.c b/tests/test_sheng_dmi_host.c
 new file mode 100644
 index 0000000..1cefca4
