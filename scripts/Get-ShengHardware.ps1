@@ -122,12 +122,13 @@ namespace Sheng {
             $data.ShengCppcTablePresent = $false
         }
     } catch { $data.Notes += 'ACPI SSDT inventory unavailable' }
-    # Event 55 is emitted during kernel startup, slightly before LastBootUpTime.
+    # Wall time can jump by minutes during early boot. Bound events by the
+    # latest kernel start record in the same System log instead of WMI time.
     $data.PerformanceImplementation = @()
     try {
-        $boot = (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime
-        $filter = @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Processor-Power'; Id=54,55; StartTime=$boot.AddMinutes(-1)}
-        $events = Get-WinEvent -FilterHashtable $filter -MaxEvents 16 -ErrorAction Stop
+        $boot = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-General'; Id=12} -MaxEvents 1 -ErrorAction Stop
+        $query = "*[System[Provider[@Name='Microsoft-Windows-Kernel-Processor-Power'] and (EventID=54 or EventID=55) and EventRecordID > $($boot.RecordId)]]"
+        $events = Get-WinEvent -LogName System -FilterXPath $query -MaxEvents 16 -ErrorAction Stop
         $data.BootPerformance = @($events | ForEach-Object {
             $values = @{}
             foreach ($field in ([xml]$_.ToXml()).Event.EventData.Data) {
@@ -315,6 +316,12 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     New-Field CPU 'Prime maximum OPP' '3187.2 MHz' 'sheng device tree'
     New-Field CPU 'Windows maximum' $(if ($Inventory.Processor.MaxClockSpeed) { "$($Inventory.Processor.MaxClockSpeed) MHz" }) 'Win32_Processor'
     $freq = $Inventory.CpuFrequency
+    if ($freq.SmbiosMaxMHz -gt 0) {
+        New-Field CPU 'Firmware maximum' "$($freq.SmbiosMaxMHz) MHz" 'SMBIOS Type 4'
+    }
+    if ($freq.SampleCount -gt 0 -and $freq.PrimeRequestMaxMHz -gt 0) {
+        New-Field CPU 'Highest Prime request' "$($freq.PrimeRequestMaxMHz) MHz" 'SM8550Perf sampled request, not a measurement'
+    }
     if ($null -ne $freq.ShengCppcTablePresent) {
         New-Field CPU 'Sheng CPPC table' $freq.ShengCppcTablePresent 'Windows ACPI inventory, SHNGCPPC'
     }
@@ -343,12 +350,15 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     $channels = $probe.ReportedChannels
     if ($probe.DeviceType -in 8,9 -and $channels -ge 1 -and $channels -le 8) {
         New-Field Memory 'Channel #' $channels 'SMEM 603 v7'
+    } elseif ($freq.LinkedMemoryChannels -ge 1 -and $freq.LinkedMemoryChannels -le 8) {
+        New-Field Memory 'Channel #' $freq.LinkedMemoryChannels 'SMBIOS Type 37'
     } else {
         New-Field Memory 'Channel #' 4 'Kalama EBI platform configuration'
     }
     # The bank label is supplied by the platform. XBL can record the LPDDR5
     # family even when the product specification lists LPDDR5X.
     $smemType = switch ($probe.DeviceType) { 8 { 'LPDDR5' } 9 { 'LPDDR5X' } default { $null } }
+    New-Field Memory 'Device locator' (Read-Label $ram.DeviceLocator) 'SMBIOS Type 17'
     New-Field Memory 'Type' $type 'SMBIOS Type 17 platform label'
     New-Field Memory 'Firmware type' $smemType 'SMEM 603 device_type'
     New-Field Memory 'Frequency' $null 'No live DRAM clock counter'

@@ -18,15 +18,15 @@
 
 ### 首次试验和格式修正
 
-在 12 GB 实机启动 `1d2bc6a` 后，Windows 枚举到两张 SSDT，8 个核心均记录事件 54，提示固件问题导致 CPPC 被禁用。CPU 7 和 WMI 均报告 2922 MHz。`421d750` 把 `_CPC` 第 13 项（Counter Wraparound Time）从整数 0 改为全零的寄存器描述符，以符合本机 Windows FxPPM 的解析要求。构建会检查 8 个包中每一项的类型。需要重启确认事件 54 是否消失、性能管理是否生效、Windows 基准速度是否改变。`before-cppc-v2.json` 为第一次试验后的对照数据。
+在 12 GB 实机启动 `1d2bc6a` 后，Windows 枚举到两张 SSDT，8 个核心均记录事件 54，提示固件问题导致 CPPC 被禁用。CPU 7 和 WMI 均报告 2922 MHz。`421d750` 把 `_CPC` 第 13 项（Counter Wraparound Time）从整数 0 改为全零的寄存器描述符，以符合本机 Windows FxPPM 的解析要求。构建会检查 8 个包中每一项的类型。在 `9f12d70` 上重启后，8 个核心仍记录事件 54，Windows 报告 2924 MHz。固件上限为 3187 MHz，驱动曾请求 3187.2 MHz。日志没有给出 CPPC 失败的具体字段。硬件脚本按系统日志中最新的内核启动事件 12 的记录编号筛选事件 54 和 55，避免启动校时遗漏事件。`before-cppc-v2.json` 为第一次试验后的对照数据。
 
 ### 合并版的内存通道与 GPU 读数
 
-`9f12d70` 在上述 CPU 修正基础上，针对 SMEM 603 v7 识别到的四通道配置，增加 4 条 SMBIOS Type 37 记录。每条通道引用同一个板载 Type 17 设备，按每通道一个负载建模。总容量和设备数不变。`Channel records` 统计实际关联成功的记录，`Channel #` 可来自 SMEM。第三方工具可能只识别特定内存控制器，仍有可能留空。
+`9f12d70` 在上述 CPU 修正基础上，针对 SMEM 603 v7 识别到的四通道配置，增加 4 条 SMBIOS Type 37 记录。每条通道引用同一个板载 Type 17 设备，按每通道一个负载建模。总容量和设备数不变。`Channel records` 统计实际关联成功的记录，`Channel #` 可来自 SMEM。CPU-Z ARM64 1.06 的 `Channel #` 实测为空。`8b9648c` 的 DDR 和 CPPC 测试镜像在确认四通道后，将 Type 17 的位置名称改为 `Onboard LPDDR5 (4 ch)`，方便只显示位置名称的工具识别。该改动不控制 `Channel #`。
 
 Adreno 740 与 CPU 共用系统内存。2.19.7.0 驱动向 Windows 固定报告 3200 MHz 和 51.2 GB/s，无法据此确认工具显示的 1600 MHz。`adreno740-ci.yml` 在构建 2.19.9.0 时应用 `scripts/adreno740-shared-memory.patch`，按这台 12 GB sheng 的 DDR 计划最高档固定报告 4224 MHz 上限。按每周期两次传输、64 位总线估算为 8448 MT/s 和 67.584 GB/s。其他批次可能有不同的频率计划。此改动仅影响读数，不会改变硬件时钟。刷入 UEFI 不会自动更新显卡驱动。
 
-SMEM 603 提供频率计划。高通 Kalama 的 `soc_sleep_stats.c` 可通过 AOP 同步各 DDR 档位的累计驻留时间，两次采样的差值可用于估算区间平均频率。当前 Windows 驱动尚未提供此接口，也未验证可读取的瞬时 DDR 时钟源。2.19.9.0 的实时和超频字段保留为 0，工具可能显示空白。
+SMEM 603 提供频率计划。高通 Kalama 的 `soc_sleep_stats.c` 可通过 AOP 同步各 DDR 档位的累计驻留时间，两次采样的差值可用于估算区间平均频率。当前 Windows 驱动尚未提供此接口，也未验证可读取的瞬时 DDR 时钟源。2.19.9.0 的实时和超频字段保留为 0，CPU-Z ARM64 1.06 的 Graphics 页面实测显示 0.0 MHz。WDDM 的上限字段与实时字段独立。请勿通过临时内核驱动直接探测 AMU 或内存时钟寄存器，实机测试期间发生过异常重启。
 
 ## 旧版启动请求测试
 
@@ -57,7 +57,7 @@ Get-CimInstance Win32_Processor | Select-Object Name,MaxClockSpeed,CurrentClockS
 |---|---|
 | CPU Architecture、Fab、Technology、Model | Armv9-A、AArch64，台积电 4 nm，Snapdragon 8 Gen 2（SM8550）。3187.2 MHz 与 SM8550-AB 档位相符，脚本不凭最高频率断定具体料号。Windows 的 ARMv8 兼容描述保留原样。 |
 | CPU 和 GPU 的 TDP | 未找到可核验的独立热设计功耗。充电功率、驱动中的功耗估计和温控阈值不能代替 TDP。 |
-| 内存 Channel #、Frequency | 优先采用 SMEM v7 中 1 至 8 范围内的有效通道数，缺失时标明小米内核 EBI 四通道配置。实时频率、最高计划频点和配置传输率分开显示。 |
+| 内存 Channel #、Frequency | 优先采用 SMEM v7 中 1 至 8 范围内的有效通道数，缺失时采用关联的 Type 37 记录数，二者均不可用时标明小米内核 EBI 四通道配置。实时频率、最高计划频点和配置传输率分开显示。 |
 | 内存 Module Manuf.、Part Number、Week/Year、Serial Number | 厂商、部件号和序列号取自 Windows 的内存记录。板载 LPDDR5X 未提供可读取的 SPD 生产日期，SMEM 603 也不含生产周次、完整料号或序列号。 |
 | GPU Perf Level、Shader/SoC | WDDM 节点 0 返回驱动请求的频率。`hw.c` 中 GMU 等级 2 至 9 顺序对应 220、295、348、401、475、550、615、680 MHz，空闲请求 124.8 MHz 对应等级 1。其他值留空。没有独立的着色器和 SoC 实时时钟读数。 |
 | GPU Board Manuf.、Code Name、Technology、Revision | 板厂取自主板。集成 Adreno 740 和 CPU 共用制程。项目芯片 ID `0x43050A01` 对应 Linux 的 C510v2、A7xx Gen 2，GMU 目标 ID 为 `0x07020100`。实际芯片步进未确认。 |

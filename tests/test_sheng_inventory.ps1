@@ -29,12 +29,20 @@ Confirm-Field $fields 'Performance implementation' '0'
 $mock.CpuFrequency.ShengCppcTablePresent = $null
 $mock.CpuFrequency.SsdtCount = 2
 $mock.CpuFrequency.LinkedMemoryChannels = 4
+$mock.CpuFrequency.SmbiosMaxMHz = 3187
+$mock.CpuFrequency.SampleCount = 12
+$mock.CpuFrequency.PrimeRequestMaxMHz = 3187.2
+$mock.Memory[0].DeviceLocator='Onboard LPDDR5 (4 ch)'
 $mock.GpuMemory.ReportedMaxMemoryHz = 4224000000L
 $mock.GpuMemory.ReportedPeakBytesPerSec = 67584000000L
 $mock.CpuFrequency.CppcDisabledCpus = @('0/0','0/7')
 $rejected = Get-ShengFields $mock
 if ($rejected | Where-Object Field -eq 'Sheng CPPC table') { throw 'Assumed identity of second SSDT' }
 Confirm-Field $rejected 'SSDT count' 2
+Confirm-Field $rejected 'Windows maximum' '2924 MHz'
+Confirm-Field $rejected 'Firmware maximum' '3187 MHz'
+Confirm-Field $rejected 'Highest Prime request' '3187.2 MHz'
+Confirm-Field $rejected 'Device locator' 'Onboard LPDDR5 (4 ch)'
 Confirm-Field $rejected 'Channel records' 4
 Confirm-Field $rejected 'Reported RAM clock' $null
 Confirm-Field $rejected 'Reported RAM maximum' '4224 MHz'
@@ -82,6 +90,8 @@ if (($fields | Where-Object Field -eq 'Configured transfer rate').Source -notlik
 $mock.DdrProbe=$null
 Confirm-Field (Get-ShengFields $mock) 'Firmware type' $null
 Confirm-Field (Get-ShengFields $mock) 'Channel #' 4
+$mock.CpuFrequency.LinkedMemoryChannels = 2
+Confirm-Field (Get-ShengFields $mock) 'Channel #' 2
 $mock.System.Model='Other'
 if (Get-ShengFields $mock) { throw 'Unexpected platform defaults' }
 'PASS sheng DDR v7, inventory sources and serial privacy'
