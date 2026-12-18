@@ -1,14 +1,14 @@
 # sheng 12 GiB SGVR experiment
 
-This opt-in test measures whether Windows includes a 1 GiB firmware reservation in DXGI DedicatedVideoMemory. It reduces the RAM available to Windows. The GPU has no new allocation path and no expected performance gain. Both boot failure and display failure are possible. Keep a boot image backup, the previous display package and an external recovery method available.
+This opt-in test measures whether Windows includes a 128 MiB firmware reservation in DXGI DedicatedVideoMemory. It reduces the RAM available to Windows. The GPU has no new allocation path and no expected performance gain. Both boot failure and display failure are possible. Keep a boot image backup, the previous display package and an external recovery method available.
 
 ## Firmware and verification
 
-Only `UEFI-sheng-12gb-vram-test.img` from UEFI-sheng `397f19d` requests pages for the Windows Boot Manager path. When the entire range `[0xA40000000, 0xA80000000)` is free, UEFI reserves it and publishes an SGVR v1 ACPI record. The normal images retain their previous memory layout.
+Only `UEFI-sheng-12gb-vram-test.img` from UEFI-sheng `f6fab79` requests pages for the Windows Boot Manager path. When the entire range `[0xA40000000, 0xA48000000)` is free, UEFI reserves it and publishes an SGVR v1 ACPI record. The normal images retain their previous memory layout.
 
-Before changing firmware, run `python scripts/check_sheng_vram.py --baseline <new-directory>` on the 12 GiB tablet. After restarting into Windows with the previous display driver, run `python scripts/check_sheng_vram.py <same-directory>`. Require exit code 0 before installing the experimental KMD. The check compares the boot time, SGVR record, Windows physical ranges and the drop in usable RAM (1 GiB with 16 MiB tolerance). Keep baseline files local.
+Before changing firmware, run `python scripts/check_sheng_vram.py --baseline <new-directory>` on the 12 GiB tablet. After restarting into Windows with the previous display driver, run `python scripts/check_sheng_vram.py <same-directory>`. Require exit code 0 before installing the experimental KMD. The check compares the boot time, SGVR record, Windows physical ranges and the drop in usable RAM (128 MiB with 16 MiB tolerance). For upgrades from the 1 GiB test, reuse the original baseline from before any SGVR reservation. Windows should regain 896 MiB. Keep baseline files local.
 
-## Optional KMD 2.19.11.0
+## Optional KMD 2.19.12.0
 
 Use a clean `f9ee2ff` KMD checkout. Apply the following patches from the project root in order.
 

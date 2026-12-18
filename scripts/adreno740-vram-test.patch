@@ -1,5 +1,5 @@
 diff --git a/Adreno740.inf b/Adreno740.inf
-index 3184641..48a9bda 100644
+index 3184641..f21eeb9 100644
 --- a/Adreno740.inf
 +++ b/Adreno740.inf
 @@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
@@ -7,10 +7,19 @@ index 3184641..48a9bda 100644
  ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
  Provider=%Provider%
 -DriverVer   = 12/18/2026,2.19.10.0
-+DriverVer   = 12/18/2026,2.19.11.0
++DriverVer   = 12/18/2026,2.19.12.0
  CatalogFile=Adreno740.cat
  PnpLockdown=1
  
+@@ -92,7 +92,7 @@ HKR,,HardwareInformation.ChipType,0x00000000,"Adreno 740"
+ HKR,,HardwareInformation.AdapterString,0x00000000,"Adreno 740"
+ HKR,,HardwareInformation.DacType,0x00000000,"Integrated RAMDAC"
+ HKR,,HardwareInformation.BiosString,0x00000000,"A740.SHENG.2026"
+-HKR,,HardwareInformation.qwMemorySize,0x000B0001,0x00,0x00,0x00,0x40,0x00,0x00,0x00,0x00
++HKR,,HardwareInformation.qwMemorySize,0x000B0001,0x00,0x00,0x00,0x08,0x00,0x00,0x00,0x00
+ HKLM,"SOFTWARE\Khronos\Vulkan\Drivers","%11%\freedreno_icd.aarch64.json",0x00010001,0
+ HKLM,"SOFTWARE\WOW6432Node\Khronos\Vulkan\Drivers","%16425%\freedreno_icd.x86.json",0x00010001,0
+ HKLM,"SOFTWARE\Khronos\OpenCL\Vendors","%11%\adreno740_opencl.dll",0x00010001,0
 diff --git a/src/adreno740.h b/src/adreno740.h
 index c950641..832712b 100644
 --- a/src/adreno740.h
@@ -24,15 +33,15 @@ index c950641..832712b 100644
      ULONG             LastCompletedFence[A740_NUM_NODES];
  } A740_ADAPTER;
 diff --git a/src/adreno740.rc b/src/adreno740.rc
-index 7e4379f..b992c90 100644
+index 7e4379f..b4d386c 100644
 --- a/src/adreno740.rc
 +++ b/src/adreno740.rc
 @@ -1,6 +1,6 @@
  1 VERSIONINFO
 -FILEVERSION     2,19,10,0
 -PRODUCTVERSION  2,19,10,0
-+FILEVERSION     2,19,11,0
-+PRODUCTVERSION  2,19,11,0
++FILEVERSION     2,19,12,0
++PRODUCTVERSION  2,19,12,0
  FILEFLAGSMASK   0x3fL
  FILEFLAGS       0x0L
  FILEOS          0x40004L
@@ -41,12 +50,12 @@ index 7e4379f..b992c90 100644
              VALUE "CompanyName",      "SharkyWoA\0"
              VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
 -            VALUE "FileVersion",      "2.19.10.0\0"
-+            VALUE "FileVersion",      "2.19.11.0\0"
++            VALUE "FileVersion",      "2.19.12.0\0"
              VALUE "InternalName",     "Adreno740.sys\0"
              VALUE "OriginalFilename", "Adreno740.sys\0"
              VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
 -            VALUE "ProductVersion",   "2.19.10.0\0"
-+            VALUE "ProductVersion",   "2.19.11.0\0"
++            VALUE "ProductVersion",   "2.19.12.0\0"
          END
      END
      BLOCK "VarFileInfo"
@@ -154,14 +163,14 @@ index 0324c10..9efe6ae 100644
      }
 diff --git a/src/sheng_vram.h b/src/sheng_vram.h
 new file mode 100644
-index 0000000..8bfa79e
+index 0000000..30c3cba
 --- /dev/null
 +++ b/src/sheng_vram.h
 @@ -0,0 +1,30 @@
 +#pragma once
 +/* Opt-in sheng 12 GiB SGVR v1. Never map the reservation in this test. */
 +#define SHENG_BASE 0xA40000000ULL
-+#define SHENG_SIZE 0x40000000ULL
++#define SHENG_SIZE 0x08000000ULL
 +#define SHENG_RECORD_LENGTH 52U
 +
 +static int ShengValidTable(const unsigned char *p, unsigned int n)
@@ -190,10 +199,10 @@ index 0000000..8bfa79e
 +}
 diff --git a/tests/test_sheng_vram_host.c b/tests/test_sheng_vram_host.c
 new file mode 100644
-index 0000000..606ede0
+index 0000000..6f8540c
 --- /dev/null
 +++ b/tests/test_sheng_vram_host.c
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,42 @@
 +#include <assert.h>
 +#include <stdio.h>
 +#include "../src/sheng_vram.h"
@@ -201,9 +210,9 @@ index 0000000..606ede0
 +int main(int argc, char **argv)
 +{
 +    unsigned char t[] = {
-+        'S','G','V','R',52,0,0,0,1,0xcd,'X','I','A','O','M','I',
++        'S','G','V','R',52,0,0,0,1,0x05,'X','I','A','O','M','I',
 +        'S','H','N','G','V','R','0','1',1,0,0,0,'S','H','N','G',1,0,0,0,
-+        0,0,0,0x40,10,0,0,0, 0,0,0,0x40,0,0,0,0
++        0,0,0,0x40,10,0,0,0, 0,0,0,0x08,0,0,0,0
 +    };
 +    if (argc == 2) {
 +        FILE *f = fopen(argv[1], "rb");
@@ -222,10 +231,14 @@ index 0000000..606ede0
 +        }
 +        t[i]--;
 +    }
++    /* A valid SGVR from the previous 1 GiB image must fail closed. */
++    t[47] = 0x40;
++    t[9] = 0xcd;
++    assert(!ShengValidTable(t, sizeof(t)));
 +    assert(!ShengOutsideRam(0, 0) && !ShengOutsideRam(~0ULL-1, 2));
 +    assert(!ShengOutsideRam(0x8c0000000ULL, 0x240000000ULL));
 +    assert(ShengOutsideRam(0x8c0000000ULL, 0x180000000ULL));
-+    assert(ShengOutsideRam(0xa80000000ULL, 0x80000000ULL));
++    assert(ShengOutsideRam(0xa48000000ULL, 0xb8000000ULL));
 +    assert(!ShengOutsideRam(SHENG_BASE-1, 2));
 +    assert(!ShengOutsideRam(SHENG_BASE+SHENG_SIZE-1, 2));
 +    assert(!ShengOutsideRam(SHENG_BASE, SHENG_SIZE));

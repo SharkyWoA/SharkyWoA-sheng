@@ -7,7 +7,7 @@ import subprocess
 import sys
 import winreg
 
-BASE, SIZE = 0xA40000000, 0x40000000
+BASE, SIZE = 0xA40000000, 0x08000000
 
 
 def ram_ranges(data):
