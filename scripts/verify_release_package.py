@@ -104,7 +104,7 @@ REQUIRED_DRIVER_BINARIES: dict[str, tuple[str, ...]] = {
 REQUIRED_DRIVERS = tuple(REQUIRED_DRIVER_BINARIES.keys())
 
 OPENCL_ICDS = {"adreno740_opencl.dll", "adreno740_opencl_x86.dll"}
-OPENCL_DRIVER_VERSION = b"1.0.7-a740-native\0"
+OPENCL_DRIVER_VERSION = b"1.0.8-a740-native\0"
 
 REQUIRED_UMD_ARM64: dict[str, str] = {
     "WinQcomIrisMft.dll": "QcomIris",

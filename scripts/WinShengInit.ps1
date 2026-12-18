@@ -1032,10 +1032,10 @@ function Install-ProtectedFile {
 }
 
 # The standalone test builds and the packaged ICD expose the same GPU.
-# Only a direct tablet update may retire the known 1.0.1-1.0.7 test builds.
+# Only a direct tablet update may retire the known 1.0.1-1.0.8 test builds.
 function Set-ShengOpenClVendor($Key, [string]$Source, [string]$Destination, [bool]$Updating) {
     $dll = [IO.Path]::GetFileName($Destination)
-    $known = foreach ($n in 1..7) { "C:\Program Files\Sheng-OpenCL\1.0.$n-test\$dll" }
+    $known = foreach ($n in 1..8) { "C:\Program Files\Sheng-OpenCL\1.0.$n-test\$dll" }
     $active = @()
     foreach ($name in $Key.GetValueNames()) {
         if ($name -notlike "C:\Program Files\Sheng-OpenCL\*-test\$dll") { continue }

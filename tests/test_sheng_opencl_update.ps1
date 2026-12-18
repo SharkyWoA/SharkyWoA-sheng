@@ -19,9 +19,9 @@ function New-FakeKey {
 $count=0
 foreach($dest in 'C:\Windows\System32\adreno740_opencl.dll','C:\Windows\SysWOW64\adreno740_opencl_x86.dll') {
  $file=[IO.Path]::GetFileName($dest)
- $test="C:\Program Files\Sheng-OpenCL\1.0.7-test\$file"
- $prev="C:\Program Files\Sheng-OpenCL\1.0.6-test\$file"
- $unrelated="C:\Program Files\other\1.0.7-test\$file"
+ $test="C:\Program Files\Sheng-OpenCL\1.0.8-test\$file"
+ $prev="C:\Program Files\Sheng-OpenCL\1.0.7-test\$file"
+ $unrelated="C:\Program Files\other\1.0.8-test\$file"
  foreach($case in 'fresh','active','boot','mismatch','missing','unsupported','disabled','multi','other-kind','wrong-path','case') {
   $mock=New-FakeKey
   $mock.data[$unrelated]=0
@@ -33,11 +33,11 @@ foreach($dest in 'C:\Windows\System32\adreno740_opencl.dll','C:\Windows\SysWOW64
    'boot' { $update=$false }
    'mismatch' { $src='mismatch' }
    'missing' { $src='missing' }
-   'unsupported' { $mock.data["C:\Program Files\Sheng-OpenCL\1.0.8-test\$file"]=0 }
+   'unsupported' { $mock.data["C:\Program Files\Sheng-OpenCL\1.0.9-test\$file"]=0 }
    'disabled' { $mock.data[$test]=1 }
    'multi' { $mock.data[$prev]=0 }
    'other-kind' { $mock.types[$test]=[Microsoft.Win32.RegistryValueKind]::String }
-   'wrong-path' { $mock.data["C:\Program Files\Sheng-OpenCL\abc\1.0.7-test\$file"]=0 }
+   'wrong-path' { $mock.data["C:\Program Files\Sheng-OpenCL\abc\1.0.8-test\$file"]=0 }
    'case' { $mock.data.Remove($test); $mock.data[$test.ToLower()]=0 }
   }
   try {Set-ShengOpenClVendor $mock $src $dest $update} catch {if($case -ne 'missing' -or $_.Exception.Message -ne 'file missing'){throw}}

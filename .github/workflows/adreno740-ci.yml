@@ -45,6 +45,12 @@ jobs:
             clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror "drivers/adreno740/kmd/tests/test_${name}_host.c" -o "/tmp/test_${name}"
             "/tmp/test_${name}"
           done
+      - name: Exercise OpenCL and graphics queue scheduling
+        run: |
+          clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 \
+            -Idrivers/adreno740/kmd/src tests/test_opencl_priority.c drivers/adreno740/kmd/src/a740_sched.c \
+            -o /tmp/test_opencl_priority
+          /tmp/test_opencl_priority
       - run: make -C drivers/adreno740/umd/opencl host-test CC=clang-18
       - run: python3 installer/patch_dualboot.py --self-test && python3 -m py_compile installer/patch_dualboot.py installer/generate_payload.py && bash -n installer/install.sh
 
