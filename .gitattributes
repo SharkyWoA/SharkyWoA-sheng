@@ -2,3 +2,4 @@
 installer/install.bat -text whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 scripts/Update-OnTablet.ps1 -text whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 scripts/adreno740-shared-memory.patch text eol=lf
+scripts/adreno740-vram-test.patch text eol=lf whitespace=-blank-at-eol
