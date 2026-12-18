@@ -1,5 +1,5 @@
 diff --git a/Adreno740.inf b/Adreno740.inf
-index 3184641..f21eeb9 100644
+index 3184641..1a3f792 100644
 --- a/Adreno740.inf
 +++ b/Adreno740.inf
 @@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
@@ -7,15 +7,21 @@ index 3184641..f21eeb9 100644
  ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
  Provider=%Provider%
 -DriverVer   = 12/18/2026,2.19.10.0
-+DriverVer   = 12/18/2026,2.19.12.0
++DriverVer   = 12/18/2026,2.19.13.0
  CatalogFile=Adreno740.cat
  PnpLockdown=1
  
-@@ -92,7 +92,7 @@ HKR,,HardwareInformation.ChipType,0x00000000,"Adreno 740"
+@@ -88,11 +88,12 @@ HKR,,OpenGLFlagsWoW,0x00010001,0x00000003
+ HKR,,OpenGLVersion,0x00010001,0x00001000
+ HKR,,OpenGLVersionWoW,0x00010001,0x00001000
+ HKR,,UserModeDriverGUID,0x00000000,"{7B3E2F10-5230-4740-A740-5849414F4D49}"
+-HKR,,HardwareInformation.ChipType,0x00000000,"Adreno 740"
++HKR,,HardwareInformation.ChipType,0x00000000,"Adreno 740 (C510v2)"
  HKR,,HardwareInformation.AdapterString,0x00000000,"Adreno 740"
  HKR,,HardwareInformation.DacType,0x00000000,"Integrated RAMDAC"
  HKR,,HardwareInformation.BiosString,0x00000000,"A740.SHENG.2026"
 -HKR,,HardwareInformation.qwMemorySize,0x000B0001,0x00,0x00,0x00,0x40,0x00,0x00,0x00,0x00
++HKR,,HardwareInformation.MemorySize,0x00000001,0x00,0x00,0x00,0x08
 +HKR,,HardwareInformation.qwMemorySize,0x000B0001,0x00,0x00,0x00,0x08,0x00,0x00,0x00,0x00
  HKLM,"SOFTWARE\Khronos\Vulkan\Drivers","%11%\freedreno_icd.aarch64.json",0x00010001,0
  HKLM,"SOFTWARE\WOW6432Node\Khronos\Vulkan\Drivers","%16425%\freedreno_icd.x86.json",0x00010001,0
@@ -33,15 +39,15 @@ index c950641..832712b 100644
      ULONG             LastCompletedFence[A740_NUM_NODES];
  } A740_ADAPTER;
 diff --git a/src/adreno740.rc b/src/adreno740.rc
-index 7e4379f..b4d386c 100644
+index 7e4379f..36b6491 100644
 --- a/src/adreno740.rc
 +++ b/src/adreno740.rc
 @@ -1,6 +1,6 @@
  1 VERSIONINFO
 -FILEVERSION     2,19,10,0
 -PRODUCTVERSION  2,19,10,0
-+FILEVERSION     2,19,12,0
-+PRODUCTVERSION  2,19,12,0
++FILEVERSION     2,19,13,0
++PRODUCTVERSION  2,19,13,0
  FILEFLAGSMASK   0x3fL
  FILEFLAGS       0x0L
  FILEOS          0x40004L
@@ -50,29 +56,30 @@ index 7e4379f..b4d386c 100644
              VALUE "CompanyName",      "SharkyWoA\0"
              VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
 -            VALUE "FileVersion",      "2.19.10.0\0"
-+            VALUE "FileVersion",      "2.19.12.0\0"
++            VALUE "FileVersion",      "2.19.13.0\0"
              VALUE "InternalName",     "Adreno740.sys\0"
              VALUE "OriginalFilename", "Adreno740.sys\0"
              VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
 -            VALUE "ProductVersion",   "2.19.10.0\0"
-+            VALUE "ProductVersion",   "2.19.12.0\0"
++            VALUE "ProductVersion",   "2.19.13.0\0"
          END
      END
      BLOCK "VarFileInfo"
 diff --git a/src/ddi.c b/src/ddi.c
-index 0324c10..9efe6ae 100644
+index 0324c10..c066bfa 100644
 --- a/src/ddi.c
 +++ b/src/ddi.c
-@@ -5,6 +5,8 @@
+@@ -5,6 +5,9 @@
  #include "adreno740.h"
  #include "disp_mpo.h"
  #include "a740_memory.h"
 +#include <aux_klib.h>
 +#include "sheng_vram.h"
++#include "sheng_dmi.h"
  
  /* Official WDK 10.0.26100 structs from d3dkmdt.h (DXGK_NODE_PERFDATA, DXGK_ADAPTER_PERFDATA,
   * DXGK_ADAPTER_PERFDATACAPS, DXGK_GPUVERSION) — zero hand-packed layout mismatches! */
-@@ -245,6 +247,31 @@ static NTSTATUS TgAddDevice(const PDEVICE_OBJECT Pdo, PVOID *Ctx)
+@@ -245,6 +248,80 @@ static NTSTATUS TgAddDevice(const PDEVICE_OBJECT Pdo, PVOID *Ctx)
      return STATUS_SUCCESS;
  }
  
@@ -101,19 +108,69 @@ index 0324c10..9efe6ae 100644
 +    return valid;
 +}
 +
++/* Device properties are volatile and republished on each adapter start. */
++static VOID ShengSetProperty(PDEVICE_OBJECT pdo, ULONG id, DEVPROPTYPE type, ULONG length, PVOID data)
++{
++    DEVPROPKEY key = {{0x4265e5c8,0x0794,0x4268,{0x86,0x43,0x97,0x90,0x87,0x06,0xa9,0x1d}},0};
++    NTSTATUS status;
++    key.pid = id;
++    status = IoSetDevicePropertyData(pdo, &key, 0, 0, type, length, data);
++    if (!NT_SUCCESS(status)) LogPrint("Sheng GPU property %lu status=%08x\n", id, status);
++}
++
++static VOID ShengPublishGpu(A740_ADAPTER *a)
++{
++    SHENG_DDR_INFO dmi = {0};
++    ULONG size = 65536, actual = 0, sp = 6, chip = (ULONG)A740_CHIP_ID;
++    ULONG rate = (ULONG)(A740_DDR_MAX_HZ / 1000000ULL);
++    ULONG reserved = a->ShengReserved ? (ULONG)(SHENG_SIZE >> 20) : 0;
++    if (!a->Pdo || KeGetCurrentIrql() != PASSIVE_LEVEL) return;
++    if (NT_SUCCESS(AuxKlibInitialize())) {
++        UCHAR *raw = (UCHAR *)ExAllocatePool2(POOL_FLAG_PAGED, size, A740_POOL_TAG);
++        if (raw) {
++            if (NT_SUCCESS(AuxKlibGetSystemFirmwareTable(0x52534d42u, 0, raw, size, &actual)) && actual <= size)
++                (void)ShengReadDmi(raw, actual, &dmi);
++            ExFreePool(raw);
++        }
++    }
++#define SG_STR(id, str) ShengSetProperty(a->Pdo, id, DEVPROP_TYPE_STRING, sizeof(str), (PVOID)(str))
++#define SG_U32(id, v) ShengSetProperty(a->Pdo, id, DEVPROP_TYPE_UINT32, sizeof(ULONG), &(v))
++    SG_STR(2, L"C510v2");
++    SG_STR(3, L"TSMC 4 nm");
++    SG_U32(4, sp);
++    SG_U32(5, chip);
++    SG_U32(6, reserved);
++    SG_U32(7, rate);
++    if (dmi.xiaomi) SG_STR(8, L"Xiaomi");
++    switch (dmi.vendor) {
++    case 1: SG_STR(9, L"Micron"); break;
++    case 2: SG_STR(9, L"Samsung"); break;
++    case 3: SG_STR(9, L"SK hynix"); break;
++    case 4: SG_STR(9, L"CXMT"); break;
++    default: break;
++    }
++    if (dmi.width) SG_U32(10, dmi.width);
++    if (dmi.family == 0x23) SG_STR(11, L"LPDDR5");
++    if (dmi.platform5x) SG_STR(12, L"LPDDR5X");
++#undef SG_STR
++#undef SG_U32
++}
++
++
  static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGKRNL_INTERFACE Dxgk,
                                PULONG NumSources, PULONG NumChildren)
  {
-@@ -276,6 +303,8 @@ static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGK
+@@ -276,6 +353,9 @@ static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGK
          *NumSources = 2;
          *NumChildren = 2;
      }
 +    a->ShengReserved = ShengHasReservation();
++    ShengPublishGpu(a);
 +    LogPrint("StartDevice: SGVR validated=%u\n", (UINT)a->ShengReserved);
      a->Started = TRUE;
      LogPrint("StartDevice: Adreno 740 WDDM 2.7 Full Display+3D GpuMmu adapter ready (NumSources=%u NumChildren=%u)\n",
               *NumSources, *NumChildren);
-@@ -289,6 +318,7 @@ static NTSTATUS TgStopDevice(const PVOID Ctx)
+@@ -289,6 +369,7 @@ static NTSTATUS TgStopDevice(const PVOID Ctx)
  
      LogPrint("StopDevice\n");
      if (a != NULL) {
@@ -121,7 +178,7 @@ index 0324c10..9efe6ae 100644
          a->Started = FALSE;
      }
      HwBindInterruptLock(NULL);
-@@ -491,12 +521,17 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -491,12 +572,17 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
          if (Q->OutputDataSize < sizeof(*s)) {
              return STATUS_BUFFER_TOO_SMALL;
          }
@@ -145,7 +202,7 @@ index 0324c10..9efe6ae 100644
          }
          s->PagingBufferSegmentId = 0;
          s->PagingBufferSize = 16 * PAGE_SIZE;
-@@ -510,6 +545,15 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -510,6 +596,15 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
              d[0].Flags.Aperture = TRUE;
              d[0].Flags.CacheCoherent = TRUE;
              d[0].Flags.DirectFlip = TRUE;
@@ -161,6 +218,79 @@ index 0324c10..9efe6ae 100644
          }
          return STATUS_SUCCESS;
      }
+@@ -626,7 +721,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+         }
+         RtlZeroMemory(gv, Q->OutputDataSize);
+         RtlStringCbCopyW(gv->BiosVersion, sizeof(gv->BiosVersion), L"A740.4001.0018");
+-        RtlStringCbCopyW(gv->GpuArchitecture, sizeof(gv->GpuArchitecture), L"Adreno 740");
++        RtlStringCbCopyW(gv->GpuArchitecture, sizeof(gv->GpuArchitecture), L"Adreno 740 / A7xx Gen 2 C510v2");
+         return STATUS_SUCCESS;
+     }
+     case DXGKQAITYPE_DEVICE_TYPE_CAPS: {
+diff --git a/src/sheng_dmi.h b/src/sheng_dmi.h
+new file mode 100644
+index 0000000..3643db4
+--- /dev/null
++++ b/src/sheng_dmi.h
+@@ -0,0 +1,58 @@
++#pragma once
++/* Parse the bounded RawSMBIOSData payload. Accept one populated onboard
++ * device on sheng. Never copy arbitrary firmware strings to PnP. */
++typedef struct {
++    unsigned int xiaomi, vendor, width, family, platform5x;
++} SHENG_DDR_INFO;
++
++static int ShengMatch(const unsigned char *p, unsigned int n, const char *s)
++{
++    unsigned int i;
++    for (i = 0; i < n; i++) if (!s[i] || p[i] != (unsigned char)s[i]) return 0;
++    return !s[n];
++}
++
++static int ShengReadDmi(const unsigned char *p, unsigned int n, SHENG_DDR_INFO *out)
++{
++    SHENG_DDR_INFO info = {0};
++    unsigned int pos = 8, devices = 0;
++    if (!p || !out || n < 12 || n > 65536 || p[6] || p[7] ||
++        (unsigned int)p[4] + 256u * p[5] != n-8) return 0;
++    while (pos + 4 <= n) {
++        const unsigned char *r = p + pos;
++        unsigned int end = pos + r[1], i, index = 1, mem = 0;
++        if (r[1] < 4 || end + 2 > n) return 0;
++        if (r[0] == 17 && r[1] >= 24 && (r[12] || r[13])) {
++            if (++devices > 1) return 0;
++            mem = 1;
++            info.width = r[10] + 256u*r[11];
++            if (info.width == 65535) info.width = 0;
++            info.family = r[18];
++        }
++        i = end;
++        while (end+1 < n && (p[end] || p[end+1])) ++end;
++        if (end+1 >= n) return 0;
++        while (i < end) {
++            unsigned int start = i, len;
++            while (i < end && p[i]) ++i;
++            len = i - start;
++            if (r[0] == 2 && r[1] >= 5 && index == r[4])
++                info.xiaomi = ShengMatch(p+start, len, "Xiaomi");
++            if (r[0] == 11 && ShengMatch(p+start, len, "Memory: LPDDR5X, 64-bit, onboard"))
++                info.platform5x = 1;
++            if (mem && index == r[23]) {
++                if (ShengMatch(p+start, len, "Micron")) info.vendor = 1;
++                if (ShengMatch(p+start, len, "Samsung")) info.vendor = 2;
++                if (ShengMatch(p+start, len, "SK hynix")) info.vendor = 3;
++                if (ShengMatch(p+start, len, "CXMT")) info.vendor = 4;
++            }
++            ++index;
++            ++i;
++        }
++        pos = end + 2;
++        if (r[0] == 127) break;
++    }
++    if (!devices) return 0;
++    *out = info;
++    return 1;
++}
 diff --git a/src/sheng_vram.h b/src/sheng_vram.h
 new file mode 100644
 index 0000000..30c3cba
@@ -196,6 +326,47 @@ index 0000000..30c3cba
 +{
 +    if (!bytes || start > ~0ULL - bytes) return 0;
 +    return start >= SHENG_BASE + SHENG_SIZE || start + bytes <= SHENG_BASE;
++}
+diff --git a/tests/test_sheng_dmi_host.c b/tests/test_sheng_dmi_host.c
+new file mode 100644
+index 0000000..1cefca4
+--- /dev/null
++++ b/tests/test_sheng_dmi_host.c
+@@ -0,0 +1,35 @@
++#include <assert.h>
++#include <string.h>
++#include "../src/sheng_dmi.h"
++
++int main(void)
++{
++    unsigned char b[128] = {0};
++    SHENG_DDR_INFO d = {0};
++    const char strings[] = "DIMM0\0Micron\0";
++    const char board[] = "Xiaomi\0";
++    const char memory[] = "Memory: LPDDR5X, 64-bit, onboard\0";
++    unsigned int n = 8;
++    b[n] = 2; b[n+1] = 5; b[n+4] = 1; n += 5;
++    memcpy(b+n,board,sizeof(board)); n += sizeof(board);
++    b[n] = 11; b[n+1] = 5; b[n+4] = 1; n += 5;
++    memcpy(b+n,memory,sizeof(memory)); n += sizeof(memory);
++    b[n] = 17; b[n+1] = 24; b[n+10] = 64; b[n+13] = 48;
++    b[n+18] = 35; b[n+23] = 2; n += 24;
++    memcpy(b+n,strings,sizeof(strings)); n += sizeof(strings);
++    b[4] = (unsigned char)(n-8);
++    assert(ShengReadDmi(b,n,&d));
++    assert(d.xiaomi && d.vendor == 1 && d.width == 64 && d.family == 35 && d.platform5x);
++    assert(!ShengReadDmi(NULL,n,&d));
++    assert(!ShengReadDmi(b,n,NULL));
++    for (unsigned int i = 8; i < n; i++) {
++        b[4] = (unsigned char)(i-8);
++        assert(!ShengReadDmi(b,i,&d));
++    }
++    b[4] = (unsigned char)(n-8);
++    b[n-8] = 'X';
++    assert(ShengReadDmi(b,n,&d) && !d.vendor);
++    b[9] = 255;
++    assert(!ShengReadDmi(b,n,&d));
++    return 0;
 +}
 diff --git a/tests/test_sheng_vram_host.c b/tests/test_sheng_vram_host.c
 new file mode 100644
