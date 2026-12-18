@@ -30,6 +30,20 @@ Adreno 740 与 CPU 共用系统内存。2.19.7.0 驱动向 Windows 固定报告 
 
 SMEM 603 提供频率计划。高通 Kalama 的 `soc_sleep_stats.c` 可通过 AOP 同步各 DDR 档位的累计驻留时间，两次采样的差值可用于估算区间平均频率。当前 Windows 驱动尚未提供此接口，也未验证可读取的瞬时 DDR 时钟源。2.19.9.0 的实时和超频字段保留为 0，CPU-Z ARM64 1.06 的 Graphics 页面实测显示 0.0 MHz。WDDM 的上限字段与实时字段独立。请勿通过临时内核驱动直接探测 AMU 或内存时钟寄存器，实机测试期间发生过异常重启。
 
+### CPU-Z ARM64 1.06 显存频率显示修正
+
+在 12 GB sheng 和 Adreno 740 驱动 2.19.10.0 上，Windows 固定上报 4224 MHz。CPU-Z ARM64 1.06 的 Graphics 页将 MHz 读数再乘以 0.125，因而显示 528.0 MHz。可选脚本 [patch_cpuz_arm64_memory.py](../scripts/patch_cpuz_arm64_memory.py) 仅将该系数改为 1。本机验证副本显示 4224.0 MHz。数值仍由驱动提供，脚本不会改变硬件频率或启用实时测量。
+
+**副本的 CPUID 数字签名会失效。** 如需保留有效签名，请使用原版，并通过 `Get-ShengHardware.ps1` 的 `Reported RAM clock` 查看 WDDM 读数。
+
+如需生成本地副本，请自行从 [CPUID](https://www.cpuid.com/softwares/cpu-z-arm64.html) 获取原版并解压。在仓库根目录用 Python 3 执行以下命令，将路径替换为本机原版的位置。
+
+```powershell
+python scripts/patch_cpuz_arm64_memory.py "$HOME\Downloads\cpuz-arm64_1.06\cpuz_arm64.exe"
+```
+
+脚本只接受已验证的 1.06 构建，写入前会校验原版和生成结果的 SHA-256。副本 `cpuz_arm64_sheng.exe` 保存在原版旁边，若已存在则停止。脚本不会运行程序、修改原版或安装驱动。可随时打开原版恢复原有显示。
+
 ## 旧版启动请求测试
 
 `UEFI-sheng-12gb-prime-test.img` 仅供 12 GB 版 sheng 验证 Windows 启动时的 CPU 频率识别。该镜像采用 Android Boot v4 格式，不能当作单独的 FD 或双启动补丁使用。它没有自动恢复功能。保留现有可启动环境和恢复手段。仅查看硬件清单无需安装镜像。
