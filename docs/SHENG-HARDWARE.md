@@ -24,7 +24,9 @@
 
 `9f12d70` 在上述 CPU 修正基础上，针对 SMEM 603 v7 识别到的四通道配置，增加 4 条 SMBIOS Type 37 记录。每条通道引用同一个板载 Type 17 设备，按每通道一个负载建模。总容量和设备数不变。`Channel records` 统计实际关联成功的记录，`Channel #` 可来自 SMEM。CPU-Z ARM64 1.06 的 `Channel #` 实测为空。`8b9648c` 的 DDR 和 CPPC 测试镜像在确认四通道后，将 Type 17 的位置名称改为 `Onboard LPDDR5 (4 ch)`，方便只显示位置名称的工具识别。该改动不控制 `Channel #`。
 
-Adreno 740 与 CPU 共用系统内存。2.19.7.0 驱动向 Windows 固定报告 3200 MHz 和 51.2 GB/s，无法据此确认工具显示的 1600 MHz。`adreno740-ci.yml` 在构建 2.19.9.0 时应用 `scripts/adreno740-shared-memory.patch`，按这台 12 GB sheng 的 DDR 计划最高档固定报告 4224 MHz 上限。按每周期两次传输、64 位总线估算为 8448 MT/s 和 67.584 GB/s。其他批次可能有不同的频率计划。此改动仅影响读数，不会改变硬件时钟。刷入 UEFI 不会自动更新显卡驱动。
+Adreno 740 与 CPU 共用系统内存。2.19.7.0 驱动向 Windows 固定报告 3200 MHz 和 51.2 GB/s，无法据此确认工具显示的 1600 MHz。`adreno740-ci.yml` 自 2.19.9.0 起应用 `scripts/adreno740-shared-memory.patch`，按这台 12 GB sheng 的 DDR 计划最高档固定报告 4224 MHz 上限。按每周期两次传输、64 位总线估算为 8448 MT/s 和 67.584 GB/s。其他批次可能有不同的频率计划。此改动仅影响读数，不会改变硬件时钟。刷入 UEFI 不会自动更新显卡驱动。
+
+2.19.10.0 将 WDDM 的 `MemoryFrequency` 和 `MaxMemoryFrequency` 都固定为 4224000000 Hz（4224 MHz），超频字段保持为 0。显存频率显示取自这台设备的 DDR 计划上限，无法反映即时负载或实际工作频率。
 
 SMEM 603 提供频率计划。高通 Kalama 的 `soc_sleep_stats.c` 可通过 AOP 同步各 DDR 档位的累计驻留时间，两次采样的差值可用于估算区间平均频率。当前 Windows 驱动尚未提供此接口，也未验证可读取的瞬时 DDR 时钟源。2.19.9.0 的实时和超频字段保留为 0，CPU-Z ARM64 1.06 的 Graphics 页面实测显示 0.0 MHz。WDDM 的上限字段与实时字段独立。请勿通过临时内核驱动直接探测 AMU 或内存时钟寄存器，实机测试期间发生过异常重启。
 

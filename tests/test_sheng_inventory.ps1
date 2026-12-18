@@ -47,6 +47,12 @@ Confirm-Field $rejected 'Channel records' 4
 Confirm-Field $rejected 'Reported RAM clock' $null
 Confirm-Field $rejected 'Reported RAM maximum' '4224 MHz'
 Confirm-Field $rejected 'Reported peak bandwidth' '67.584 GB/s'
+$mock.GpuMemory.ReportedMemoryHz = 4224000000L
+$fixedGpu = Get-ShengFields $mock
+Confirm-Field $fixedGpu 'Reported RAM clock' '4224 MHz'
+Confirm-Field $fixedGpu 'Reported RAM maximum' '4224 MHz'
+Confirm-Field $fixedGpu 'Frequency' $null
+if (($fixedGpu | Where-Object Field -eq 'Reported RAM clock').Source -notmatch 'fixed') { throw 'Missing fixed clock label' }
 Confirm-Field $rejected 'CPPC disabled' '0/0, 0/7'
 Confirm-Field $fields 'Perf Level' 'GMU 6'
 Confirm-Field $fields 'Memory Size' '0 MiB dedicated'

@@ -1,5 +1,5 @@
 diff --git a/Adreno740.inf b/Adreno740.inf
-index d12c10c..52564b4 100644
+index d12c10c..3184641 100644
 --- a/Adreno740.inf
 +++ b/Adreno740.inf
 @@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
@@ -7,31 +7,33 @@ index d12c10c..52564b4 100644
  ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
  Provider=%Provider%
 -DriverVer   = 12/15/2026,2.19.4.0
-+DriverVer   = 12/18/2026,2.19.9.0
++DriverVer   = 12/18/2026,2.19.10.0
  CatalogFile=Adreno740.cat
  PnpLockdown=1
 
 diff --git a/src/a740_memory.h b/src/a740_memory.h
 new file mode 100644
-index 0000000..e467a0c
+index 0000000..7146803
 --- /dev/null
 +++ b/src/a740_memory.h
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,7 @@
 +#pragma once
 +/* sheng 12 GB: highest enabled DDR plan entry, not a live measurement.
 + * Estimate peak bandwidth using two transfers per WCK and a 64-bit bus. */
 +#define A740_DDR_MAX_HZ (4224ULL * 1000000ULL)
++/* Fixed WDDM display value. The OC field stays zero. */
++#define A740_DDR_REPORTED_HZ A740_DDR_MAX_HZ
 +#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * 2ULL * (64ULL / 8ULL))
 diff --git a/src/adreno740.rc b/src/adreno740.rc
-index 470f12e..ea06b2b 100644
+index 470f12e..7e4379f 100644
 --- a/src/adreno740.rc
 +++ b/src/adreno740.rc
 @@ -1,6 +1,6 @@
  1 VERSIONINFO
 -FILEVERSION     2,19,2,0
 -PRODUCTVERSION  2,19,2,0
-+FILEVERSION     2,19,9,0
-+PRODUCTVERSION  2,19,9,0
++FILEVERSION     2,19,10,0
++PRODUCTVERSION  2,19,10,0
  FILEFLAGSMASK   0x3fL
  FILEFLAGS       0x0L
  FILEOS          0x40004L
@@ -40,17 +42,17 @@ index 470f12e..ea06b2b 100644
              VALUE "CompanyName",      "SharkyWoA\0"
              VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
 -            VALUE "FileVersion",      "2.19.2.0\0"
-+            VALUE "FileVersion",      "2.19.9.0\0"
++            VALUE "FileVersion",      "2.19.10.0\0"
              VALUE "InternalName",     "Adreno740.sys\0"
              VALUE "OriginalFilename", "Adreno740.sys\0"
              VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
 -            VALUE "ProductVersion",   "2.19.2.0\0"
-+            VALUE "ProductVersion",   "2.19.9.0\0"
++            VALUE "ProductVersion",   "2.19.10.0\0"
          END
      END
      BLOCK "VarFileInfo"
 diff --git a/src/ddi.c b/src/ddi.c
-index 98fa48c..44aead2 100644
+index 98fa48c..0324c10 100644
 --- a/src/ddi.c
 +++ b/src/ddi.c
 @@ -4,6 +4,7 @@
@@ -68,7 +70,7 @@ index 98fa48c..44aead2 100644
 -        ap->MemoryFrequency = 3200000000ULL;
 -        ap->MaxMemoryFrequency = 3200000000ULL;
 -        ap->MaxMemoryFrequencyOC = 3200000000ULL;
-+        /* Leave current and overclocked rates zero: no DDR telemetry. */
++        ap->MemoryFrequency = A740_DDR_REPORTED_HZ;
 +        ap->MaxMemoryFrequency = A740_DDR_MAX_HZ;
          ap->Power = (HwCurrentFState() == 0u) ? 3500u : (HwCurrentFState() == 1u ? 800u : 150u);
 
@@ -84,15 +86,16 @@ index 98fa48c..44aead2 100644
          return STATUS_SUCCESS;
 diff --git a/tests/test_memory_host.c b/tests/test_memory_host.c
 new file mode 100644
-index 0000000..5d0de0c
+index 0000000..63861ef
 --- /dev/null
 +++ b/tests/test_memory_host.c
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,11 @@
 +#include <assert.h>
 +#include "../src/a740_memory.h"
 +
 +int main(void)
 +{
++    assert(A740_DDR_REPORTED_HZ == 4224000000ULL);
 +    assert(A740_DDR_MAX_HZ == 4224000000ULL);
 +    assert(A740_DDR_MAX_HZ * 2ULL / 1000000ULL == 8448ULL);
 +    assert(A740_DDR_PEAK_BYTES_PER_SEC == 67584000000ULL);
