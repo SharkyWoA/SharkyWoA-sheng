@@ -1,5 +1,5 @@
 diff --git a/Adreno740.inf b/Adreno740.inf
-index 3184641..1a3f792 100644
+index 3184641..4a94441 100644
 --- a/Adreno740.inf
 +++ b/Adreno740.inf
 @@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
@@ -7,7 +7,7 @@ index 3184641..1a3f792 100644
  ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
  Provider=%Provider%
 -DriverVer   = 12/18/2026,2.19.10.0
-+DriverVer   = 12/18/2026,2.19.13.0
++DriverVer   = 12/18/2026,2.19.14.0
  CatalogFile=Adreno740.cat
  PnpLockdown=1
  
@@ -43,27 +43,27 @@ index 7146803..f04c974 100644
 -#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * 2ULL * (64ULL / 8ULL))
 +#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * (64ULL / 8ULL))
 diff --git a/src/adreno740.h b/src/adreno740.h
-index c950641..832712b 100644
+index c950641..c36039b 100644
 --- a/src/adreno740.h
 +++ b/src/adreno740.h
 @@ -198,6 +198,7 @@ typedef struct _A740_ADAPTER {
      PDEVICE_OBJECT    Pdo;
      DXGKRNL_INTERFACE Dxgk;
      BOOLEAN           Started;
-+    BOOLEAN           ShengReserved;
++    ULONGLONG         ShengVramBase;
      ULONG             LastSubmittedFence[A740_NUM_NODES];
      ULONG             LastCompletedFence[A740_NUM_NODES];
  } A740_ADAPTER;
 diff --git a/src/adreno740.rc b/src/adreno740.rc
-index 7e4379f..36b6491 100644
+index 7e4379f..49880fa 100644
 --- a/src/adreno740.rc
 +++ b/src/adreno740.rc
 @@ -1,6 +1,6 @@
  1 VERSIONINFO
 -FILEVERSION     2,19,10,0
 -PRODUCTVERSION  2,19,10,0
-+FILEVERSION     2,19,13,0
-+PRODUCTVERSION  2,19,13,0
++FILEVERSION     2,19,14,0
++PRODUCTVERSION  2,19,14,0
  FILEFLAGSMASK   0x3fL
  FILEFLAGS       0x0L
  FILEOS          0x40004L
@@ -72,17 +72,17 @@ index 7e4379f..36b6491 100644
              VALUE "CompanyName",      "SharkyWoA\0"
              VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
 -            VALUE "FileVersion",      "2.19.10.0\0"
-+            VALUE "FileVersion",      "2.19.13.0\0"
++            VALUE "FileVersion",      "2.19.14.0\0"
              VALUE "InternalName",     "Adreno740.sys\0"
              VALUE "OriginalFilename", "Adreno740.sys\0"
              VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
 -            VALUE "ProductVersion",   "2.19.10.0\0"
-+            VALUE "ProductVersion",   "2.19.13.0\0"
++            VALUE "ProductVersion",   "2.19.14.0\0"
          END
      END
      BLOCK "VarFileInfo"
 diff --git a/src/ddi.c b/src/ddi.c
-index 0324c10..c066bfa 100644
+index 0324c10..ad24b6a 100644
 --- a/src/ddi.c
 +++ b/src/ddi.c
 @@ -5,6 +5,9 @@
@@ -95,30 +95,32 @@ index 0324c10..c066bfa 100644
  
  /* Official WDK 10.0.26100 structs from d3dkmdt.h (DXGK_NODE_PERFDATA, DXGK_ADAPTER_PERFDATA,
   * DXGK_ADAPTER_PERFDATACAPS, DXGK_GPUVERSION) — zero hand-packed layout mismatches! */
-@@ -245,6 +248,80 @@ static NTSTATUS TgAddDevice(const PDEVICE_OBJECT Pdo, PVOID *Ctx)
+@@ -245,6 +248,82 @@ static NTSTATUS TgAddDevice(const PDEVICE_OBJECT Pdo, PVOID *Ctx)
      return STATUS_SUCCESS;
  }
  
 +/* Run once per start at PASSIVE_LEVEL. No MMIO or physical mapping. */
-+static BOOLEAN ShengHasReservation(VOID)
++static ULONGLONG ShengGetReservation(VOID)
 +{
 +    UCHAR table[SHENG_RECORD_LENGTH] = {0};
 +    ULONG length = 0, i;
 +    PPHYSICAL_MEMORY_RANGE ranges;
-+    BOOLEAN valid = FALSE;
++    ULONGLONG reservation, valid = 0;
 +    if (KeGetCurrentIrql() != PASSIVE_LEVEL || !NT_SUCCESS(AuxKlibInitialize()) ||
 +        !NT_SUCCESS(AuxKlibGetSystemFirmwareTable(0x41435049u, 0x52564753u,
-+            table, sizeof(table), &length)) || !ShengValidTable(table, length)) return FALSE;
++            table, sizeof(table), &length))) return 0;
++    reservation = ShengReservationBase(table, length);
++    if (!reservation) return 0;
 +    ranges = MmGetPhysicalMemoryRanges();
-+    if (!ranges) return FALSE;
++    if (!ranges) return 0;
 +    for (i = 0; ; ++i) {
 +        LONGLONG base = ranges[i].BaseAddress.QuadPart;
 +        LONGLONG size = ranges[i].NumberOfBytes.QuadPart;
 +        if (!base && !size) {
-+            valid = (i != 0);
++            if (i) valid = reservation;
 +            break;
 +        }
-+        if (base < 0 || size <= 0 || !ShengOutsideRam(base, size)) break;
++        if (base < 0 || size <= 0 || !ShengOutsideRam(reservation, base, size)) break;
 +    }
 +    ExFreePool(ranges);
 +    return valid;
@@ -139,7 +141,7 @@ index 0324c10..c066bfa 100644
 +    SHENG_DDR_INFO dmi = {0};
 +    ULONG size = 65536, actual = 0, sp = 6, chip = (ULONG)A740_CHIP_ID;
 +    ULONG rate = (ULONG)(A740_DDR_MAX_HZ / 1000000ULL);
-+    ULONG reserved = a->ShengReserved ? (ULONG)(SHENG_SIZE >> 20) : 0;
++    ULONG reserved = a->ShengVramBase ? (ULONG)(SHENG_SIZE >> 20) : 0;
 +    if (!a->Pdo || KeGetCurrentIrql() != PASSIVE_LEVEL) return;
 +    if (NT_SUCCESS(AuxKlibInitialize())) {
 +        UCHAR *raw = (UCHAR *)ExAllocatePool2(POOL_FLAG_PAGED, size, A740_POOL_TAG);
@@ -176,25 +178,25 @@ index 0324c10..c066bfa 100644
  static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGKRNL_INTERFACE Dxgk,
                                PULONG NumSources, PULONG NumChildren)
  {
-@@ -276,6 +353,9 @@ static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGK
+@@ -276,6 +355,9 @@ static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGK
          *NumSources = 2;
          *NumChildren = 2;
      }
-+    a->ShengReserved = ShengHasReservation();
++    a->ShengVramBase = ShengGetReservation();
 +    ShengPublishGpu(a);
-+    LogPrint("StartDevice: SGVR validated=%u\n", (UINT)a->ShengReserved);
++    LogPrint("StartDevice: SGVR base=%llx\n", a->ShengVramBase);
      a->Started = TRUE;
      LogPrint("StartDevice: Adreno 740 WDDM 2.7 Full Display+3D GpuMmu adapter ready (NumSources=%u NumChildren=%u)\n",
               *NumSources, *NumChildren);
-@@ -289,6 +369,7 @@ static NTSTATUS TgStopDevice(const PVOID Ctx)
+@@ -289,6 +371,7 @@ static NTSTATUS TgStopDevice(const PVOID Ctx)
  
      LogPrint("StopDevice\n");
      if (a != NULL) {
-+        a->ShengReserved = FALSE;
++        a->ShengVramBase = 0;
          a->Started = FALSE;
      }
      HwBindInterruptLock(NULL);
-@@ -491,12 +572,17 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -491,12 +574,17 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
          if (Q->OutputDataSize < sizeof(*s)) {
              return STATUS_BUFFER_TOO_SMALL;
          }
@@ -204,7 +206,7 @@ index 0324c10..c066bfa 100644
 -        s->NbSegment = 1;
 -        if (s->pSegmentDescriptor == NULL || s->SegmentDescriptorStride < sizeof(DXGK_SEGMENTDESCRIPTOR4)) {
 -            s->SegmentDescriptorStride = sizeof(DXGK_SEGMENTDESCRIPTOR4);
-+        const UINT count = (A && A->ShengReserved) ? 2u : 1u;
++        const UINT count = (A && A->ShengVramBase) ? 2u : 1u;
 +        /* First query sets the count only, per DXGK_QUERYSEGMENTOUT4. */
 +        if (!s->NbSegment) {
 +            s->NbSegment = count;
@@ -218,7 +220,7 @@ index 0324c10..c066bfa 100644
          }
          s->PagingBufferSegmentId = 0;
          s->PagingBufferSize = 16 * PAGE_SIZE;
-@@ -510,6 +596,15 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -510,6 +598,15 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
              d[0].Flags.Aperture = TRUE;
              d[0].Flags.CacheCoherent = TRUE;
              d[0].Flags.DirectFlip = TRUE;
@@ -228,13 +230,13 @@ index 0324c10..c066bfa 100644
 +                DXGK_SEGMENTDESCRIPTOR4 *local = (DXGK_SEGMENTDESCRIPTOR4 *)(
 +                    s->pSegmentDescriptor + s->SegmentDescriptorStride);
 +                RtlZeroMemory(local, sizeof(*local));
-+                local->BaseAddress.QuadPart = SHENG_BASE;
++                local->BaseAddress.QuadPart = A->ShengVramBase;
 +                local->Size = SHENG_SIZE;
 +            }
          }
          return STATUS_SUCCESS;
      }
-@@ -626,7 +721,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -626,7 +723,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
          }
          RtlZeroMemory(gv, Q->OutputDataSize);
          RtlStringCbCopyW(gv->BiosVersion, sizeof(gv->BiosVersion), L"A740.4001.0018");
@@ -309,39 +311,42 @@ index 0000000..3643db4
 +}
 diff --git a/src/sheng_vram.h b/src/sheng_vram.h
 new file mode 100644
-index 0000000..30c3cba
+index 0000000..a2f8d50
 --- /dev/null
 +++ b/src/sheng_vram.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,33 @@
 +#pragma once
-+/* Opt-in sheng 12 GiB SGVR v1. Never map the reservation in this test. */
-+#define SHENG_BASE 0xA40000000ULL
++/* Sheng SGVR v1. Never map the reservation in this test. */
++#define SHENG_BASE_8GB 0x940000000ULL
++#define SHENG_BASE_LARGE 0xA40000000ULL
 +#define SHENG_SIZE 0x08000000ULL
 +#define SHENG_RECORD_LENGTH 52U
 +
-+static int ShengValidTable(const unsigned char *p, unsigned int n)
++static unsigned long long ShengReservationBase(const unsigned char *p, unsigned int n)
 +{
 +    static const unsigned char header[] = {
 +        'S','G','V','R',52,0,0,0,1,0,'X','I','A','O','M','I',
 +        'S','H','N','G','V','R','0','1',1,0,0,0,'S','H','N','G',1,0,0,0
 +    };
++    unsigned long long base = 0;
 +    unsigned int i, sum = 0;
 +    if (!p || n != SHENG_RECORD_LENGTH) return 0;
 +    for (i = 0; i < sizeof(header); i++) {
 +        if (i != 9 && p[i] != header[i]) return 0;
 +    }
 +    for (i = 0; i < 8; i++) {
-+        if (p[36+i] != (unsigned char)(SHENG_BASE >> (8*i)) ||
-+            p[44+i] != (unsigned char)(SHENG_SIZE >> (8*i))) return 0;
++        base |= (unsigned long long)p[36+i] << (8*i);
++        if (p[44+i] != (unsigned char)(SHENG_SIZE >> (8*i))) return 0;
 +    }
 +    for (i = 0; i < n; i++) sum += p[i];
-+    return (sum & 255u) == 0;
++    if ((sum & 255u) || (base != SHENG_BASE_8GB && base != SHENG_BASE_LARGE)) return 0;
++    return base;
 +}
 +
-+static int ShengOutsideRam(unsigned long long start, unsigned long long bytes)
++static int ShengOutsideRam(unsigned long long base, unsigned long long start, unsigned long long bytes)
 +{
 +    if (!bytes || start > ~0ULL - bytes) return 0;
-+    return start >= SHENG_BASE + SHENG_SIZE || start + bytes <= SHENG_BASE;
++    return start >= base + SHENG_SIZE || start + bytes <= base;
 +}
 diff --git a/tests/test_memory_host.c b/tests/test_memory_host.c
 index 63861ef..9037bbe 100644
@@ -403,10 +408,10 @@ index 0000000..1cefca4
 +}
 diff --git a/tests/test_sheng_vram_host.c b/tests/test_sheng_vram_host.c
 new file mode 100644
-index 0000000..6f8540c
+index 0000000..9359bd4
 --- /dev/null
 +++ b/tests/test_sheng_vram_host.c
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,50 @@
 +#include <assert.h>
 +#include <stdio.h>
 +#include "../src/sheng_vram.h"
@@ -423,29 +428,37 @@ index 0000000..6f8540c
 +        assert(f && fread(t, 1, sizeof(t), f) == sizeof(t) && fgetc(f) == EOF);
 +        fclose(f);
 +    }
-+    assert(ShengValidTable(t, sizeof(t)));
-+    assert(!ShengValidTable(NULL, 52) && !ShengValidTable(t, 51) && !ShengValidTable(t, 53));
-+    for (unsigned i = 0; i < sizeof(t); ++i) {
-+        t[i]++;
-+        assert(!ShengValidTable(t, sizeof(t)));
-+        if (i != 9) {
-+            t[9]--;
-+            assert(!ShengValidTable(t, sizeof(t)));
-+            t[9]++;
++    assert(ShengReservationBase(t, sizeof(t)));
++    assert(!ShengReservationBase(NULL, 52) && !ShengReservationBase(t, 51) && !ShengReservationBase(t, 53));
++    for (unsigned sku = 8; sku <= 16; sku += 4) {
++        unsigned long long base = sku == 8 ? 0x940000000ULL : 0xa40000000ULL;
++        unsigned long long top = 0x800000000ULL + ((unsigned long long)sku << 30);
++        t[40] = sku == 8 ? 9 : 10;
++        t[9] = sku == 8 ? 6 : 5;
++        assert(ShengReservationBase(t, sizeof(t)) == base);
++        for (unsigned i = 0; i < sizeof(t); ++i) {
++            t[i]++;
++            assert(!ShengReservationBase(t, sizeof(t)));
++            if (i != 9 && !(sku == 8 && i == 40)) {
++                t[9]--;
++                assert(!ShengReservationBase(t, sizeof(t)));
++                t[9]++;
++            }
++            t[i]--;
 +        }
-+        t[i]--;
++        assert(base >= 0x8c0000000ULL && base + SHENG_SIZE < top);
++        assert(!ShengOutsideRam(base, 0, 0) && !ShengOutsideRam(base, ~0ULL-1, 2));
++        assert(!ShengOutsideRam(base, 0x8c0000000ULL, top - 0x8c0000000ULL));
++        assert(ShengOutsideRam(base, 0x8c0000000ULL, base - 0x8c0000000ULL));
++        assert(ShengOutsideRam(base, base + SHENG_SIZE, top - base - SHENG_SIZE));
++        assert(!ShengOutsideRam(base, base-1, 2));
++        assert(!ShengOutsideRam(base, base+SHENG_SIZE-1, 2));
++        assert(!ShengOutsideRam(base, base, SHENG_SIZE));
 +    }
-+    /* A valid SGVR from the previous 1 GiB image must fail closed. */
++    /* Reject a checksummed previous 1 GiB record. */
 +    t[47] = 0x40;
 +    t[9] = 0xcd;
-+    assert(!ShengValidTable(t, sizeof(t)));
-+    assert(!ShengOutsideRam(0, 0) && !ShengOutsideRam(~0ULL-1, 2));
-+    assert(!ShengOutsideRam(0x8c0000000ULL, 0x240000000ULL));
-+    assert(ShengOutsideRam(0x8c0000000ULL, 0x180000000ULL));
-+    assert(ShengOutsideRam(0xa48000000ULL, 0xb8000000ULL));
-+    assert(!ShengOutsideRam(SHENG_BASE-1, 2));
-+    assert(!ShengOutsideRam(SHENG_BASE+SHENG_SIZE-1, 2));
-+    assert(!ShengOutsideRam(SHENG_BASE, SHENG_SIZE));
-+    puts("SGVR v1 checks passed");
++    assert(!ShengReservationBase(t, sizeof(t)));
++    puts("SGVR v1 checks passed for 8/12/16 GiB");
 +    return 0;
 +}

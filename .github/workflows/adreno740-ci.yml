@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    secrets:
+      SUBMODULES_TOKEN:
+        required: false
 
 env:
   LLVM_MINGW_TAG: "20261117"
@@ -22,8 +25,8 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
-      - name: Apply sheng shared RAM reporting patch
-        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch
+      - name: Apply sheng memory reporting and SGVR patches
+        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_gpu_host.c drivers/adreno740/kmd/src/a740_sched.c drivers/adreno740/kmd/src/dp.c drivers/adreno740/umd/d3d12/fd740_d3d12umd.c -o /tmp/test_gpu && /tmp/test_gpu
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_dp_audio_host.c drivers/adreno740/kmd/src/dp.c -o /tmp/test_dp_audio && /tmp/test_dp_audio
@@ -36,6 +39,12 @@ jobs:
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror tests/test_uefi_flash_host.c -o /tmp/test_uefi_flash_host && /tmp/test_uefi_flash_host
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/GptGuard/tests/test_gpt_guard_host.c -o /tmp/test_gpt_guard_host && /tmp/test_gpt_guard_host
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_memory_host.c -o /tmp/test_memory && /tmp/test_memory
+      - name: Test SGVR reservations and SMBIOS parsing
+        run: |
+          for name in sheng_vram sheng_dmi; do
+            clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror "drivers/adreno740/kmd/tests/test_${name}_host.c" -o "/tmp/test_${name}"
+            "/tmp/test_${name}"
+          done
       - run: make -C drivers/adreno740/umd/opencl host-test CC=clang-18
       - run: python3 installer/patch_dualboot.py --self-test && python3 -m py_compile installer/patch_dualboot.py installer/generate_payload.py && bash -n installer/install.sh
 
@@ -46,8 +55,8 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
-      - name: Apply sheng shared RAM reporting patch
-        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch
+      - name: Apply sheng memory reporting and SGVR patches
+        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch
       - name: Patch internal EDID monitor name (sheng)
         shell: powershell
         run: |
@@ -164,7 +173,7 @@ jobs:
 
           & $link /nologo /DRIVER /SUBSYSTEM:NATIVE,10.00 /ENTRY:DriverEntry /NODEFAULTLIB /INTEGRITYCHECK /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA `
             "/LIBPATH:$kmLib\km\arm64" "/LIBPATH:$msvcLib" `
-            /OUT:"$outDir\Adreno740.sys" $objs ntoskrnl.lib hal.lib displib.lib libcntpr.lib ntstrsafe.lib BufferOverflowFastFailK.lib
+            /OUT:"$outDir\Adreno740.sys" $objs ntoskrnl.lib hal.lib displib.lib aux_klib.lib libcntpr.lib ntstrsafe.lib BufferOverflowFastFailK.lib
           if ($LASTEXITCODE -ne 0) { throw "link Adreno740.sys failed" }
 
           & $cl /nologo /LD /O2 /W3 /I"drivers\adreno740\kmd" /I"$umInc\um" /I"$umInc\shared" /I"$umInc\ucrt" /I"$msvcInc" `

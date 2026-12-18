@@ -39,7 +39,8 @@ permissions:
 jobs:
   adreno740:
     uses: ./.github/workflows/adreno740-ci.yml
-    secrets: inherit
+    secrets:
+      SUBMODULES_TOKEN: ${{ secrets.SUBMODULES_TOKEN }}
 
   build-modular-drivers-and-tools:
     runs-on: ubuntu-24.04
@@ -123,6 +124,8 @@ jobs:
           if-no-files-found: error
 
   build-uefi:
+    env:
+      SHENG_SGVR_INSTALLER: "1"
     if: github.event_name == 'push' || inputs.rebuild_uefi
     runs-on: ubuntu-24.04
     steps:
@@ -263,7 +266,7 @@ jobs:
             fi
             printf '%s' "$CERT_B64" | base64 --decode > "$cert/winsheng_test.pem"
             printf '%s' "$KEY_B64" | base64 --decode > "$cert/winsheng_test.key"
-            expected=993b12a0dda81fa6da064d64409584b06b8b68f1af5a3d2a8f2fdc6a3541f497
+            expected=babc3e2d89e24f388fd27737cdf7feee9678e32e1513cdee90fef2a8445196bc
           elif [[ "$PUBLISH" == false ]]; then
             expected=$(python3 -c 'from pathlib import Path; import sys; from scripts.release_signing import Signer; print(Signer(Path(sys.argv[1]), generate=True).sha256)' "$cert")
           else

@@ -2,10 +2,10 @@
 
 Run **Release packaging** on the intended commit with a tag such as `v1.9.3`. The default dispatch builds a workflow artifact using a disposable signing certificate. Never distribute a dry run as an update. It uses a different test certificate.
 
-For a release, configure both repository secrets as base64 of the complete unencrypted PEM files, including their headers and footers. Use `WINSHENG_SIGN_CERT_PEM` for the canonical WinShengTest2026 certificate and `WINSHENG_SIGN_KEY_PEM` for the matching RSA key. The signing step checks the key pair and the SHA-256 of the DER certificate. Only the final job needs the key. Give `SUBMODULES_TOKEN` read access if submodules require authentication.
+For a release, configure both repository secrets as base64 of the complete unencrypted PEM files, including their headers and footers. Use `WINSHENG_SIGN_CERT_PEM` for this fork’s `ZnCl2-Juenfy Sheng Test Signing 2026` certificate and `WINSHENG_SIGN_KEY_PEM` for the matching RSA key. The signing step checks the key pair and the SHA-256 of the DER certificate. The fork uses its own test certificate, DER SHA-256 `babc3e2d89e24f388fd27737cdf7feee9678e32e1513cdee90fef2a8445196bc`. Only the final job needs the key. Give `SUBMODULES_TOKEN` read access if submodules require authentication.
 
 * Pushing a `v*` tag builds and signs a draft. Manual dispatch with `publish_release` creates a draft unless `draft` is cleared. Publish a draft from GitHub Releases after reviewing its notes and assets.
-* `base_blobs_tag` selects a trusted installer with a `SharkyWoA-sheng/dist/SHA256SUMS.txt` manifest. Only allowlisted static files are reused. Turning off `rebuild_uefi` also reuses the three images, three FDs and dualboot shim.
+* `base_blobs_tag` selects a trusted installer with a `SharkyWoA-sheng/dist/SHA256SUMS.txt` manifest. Only allowlisted static files are reused. Rebuilt installers enable DDR inventory and SGVR on all three variants. Turning off `rebuild_uefi` also reuses the three images, three FDs and dualboot shim.
 * The workflow uses the checked-in submodule revisions. The upstream UEFI recipe clones the moving `sheng` branch. Identical assembly inputs, certificate, source revision and toolchain produce a deterministic archive. Independent source builds may differ.
 
 ## Local checks

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import winreg
 
-BASE, SIZE = 0xA40000000, 0x08000000
+BASES, SIZE = (0x940000000, 0xA40000000), 0x08000000
 
 
 def ram_ranges(data):
@@ -36,7 +36,7 @@ def save_baseline(folder):
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
                         r'HARDWARE\RESOURCEMAP\System Resources\Physical Memory') as key:
         raw = winreg.QueryValueEx(key, '.Translated')[0]
-    if not any(a <= BASE and BASE+SIZE <= b for a,b in ram_ranges(raw)):
+    if not any(a <= base and base+SIZE <= b for a,b in ram_ranges(raw) for base in BASES):
         raise ValueError('SGVR range must be ordinary RAM before the test')
     now = os_memory()
     folder.mkdir(parents=True, exist_ok=False)
@@ -55,18 +55,19 @@ def check(folder):
     query.restype = c.c_uint
     buf = c.create_string_buffer(52)
     n = query(0x41435049, 0x52564753, buf, len(buf))
+    base = struct.unpack_from("<Q", buf.raw, 36)[0]
     header = struct.pack('<4sIBB6s8sI4sIQQ', b'SGVR', 52, 1, 0, b'XIAOMI', b'SHNGVR01',
-                         1, b'SHNG', 1, BASE, SIZE)
-    valid = n == 52 and sum(buf.raw) % 256 == 0 and buf.raw[:9]+buf.raw[10:] == header[:9]+header[10:]
+                         1, b'SHNG', 1, base, SIZE)
+    valid = base in BASES and n == 52 and sum(buf.raw) % 256 == 0 and buf.raw[:9]+buf.raw[10:] == header[:9]+header[10:]
     now = os_memory()
     delta = (before['VisibleKiB']-now['VisibleKiB'])*1024
     loss = sum(b-a for a,b in old)-sum(b-a for a,b in ranges)
     result = dict(restarted=now['Boot'] != before['Boot'], validSGVR=valid,
-                  formerlyRAM=any(a <= BASE and BASE+SIZE <= b for a,b in old),
-                  outsideRAM=all(a >= BASE+SIZE or b <= BASE for a,b in ranges),
+                  formerlyRAM=any(a <= base and base+SIZE <= b for a,b in old),
+                  outsideRAM=all(a >= base+SIZE or b <= base for a,b in ranges),
                   visibleDeltaOK=abs(delta-SIZE) <= 16*1024**2,
                   physicalDeltaOK=abs(loss-SIZE) <= 16*1024**2)
-    print(json.dumps(dict(**result, visibleLoss=delta, physicalLoss=loss, boot=now['Boot']), indent=2))
+    print(json.dumps(dict(**result, address=hex(base), visibleLoss=delta, physicalLoss=loss, boot=now['Boot']), indent=2))
     return all(result.values())
 
 
