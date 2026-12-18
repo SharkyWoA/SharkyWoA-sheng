@@ -44,6 +44,9 @@ def seed(base, dist, include_uefi):
         sums = {}
         for line in manifest.splitlines():
             digest, name = line.split("  ", 1)
+            # Windows zipfile normalizes backslashes before member validation.
+            if "\\" in name or ":" in name:
+                raise ValueError(f"Unsafe base checksum entry {name}")
             if name in sums or not re.fullmatch("[a-f0-9]{64}", digest):
                 raise ValueError(f"Invalid base checksum entry {name}")
             sums[name] = digest

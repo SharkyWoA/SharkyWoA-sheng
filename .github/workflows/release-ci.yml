@@ -11,6 +11,10 @@ on:
         description: Create a GitHub Release
         type: boolean
         default: false
+      sign_with_fork_certificate:
+        description: Sign the installer artifact with this fork's test certificate (main only)
+        type: boolean
+        default: false
       draft:
         description: Keep the release in draft
         type: boolean
@@ -161,6 +165,7 @@ jobs:
       TAG: ${{ inputs.tag || github.ref_name }}
       BASE_TAG: ${{ inputs.base_blobs_tag || 'v1.9.2' }}
       PUBLISH: ${{ github.event_name == 'push' || inputs.publish_release }}
+      SIGN_ARTIFACT: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_with_fork_certificate && github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng' && github.ref == 'refs/heads/main' }}
       DRAFT: ${{ github.event_name == 'push' || inputs.draft }}
     steps:
       - uses: actions/checkout@v4
@@ -168,6 +173,9 @@ jobs:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
+      - name: Reject signed artifact requests outside this fork's main branch
+        if: inputs.sign_with_fork_certificate && env.SIGN_ARTIFACT != 'true'
+        run: exit 1
       - name: Download only the selected base installer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -249,8 +257,8 @@ jobs:
           path: inputs/uefi
       - name: Sign, verify and package
         env:
-          CERT_B64: ${{ (github.event_name == 'push' || inputs.publish_release) && secrets.WINSHENG_SIGN_CERT_PEM || '' }}
-          KEY_B64: ${{ (github.event_name == 'push' || inputs.publish_release) && secrets.WINSHENG_SIGN_KEY_PEM || '' }}
+          CERT_B64: ${{ (env.PUBLISH == 'true' || env.SIGN_ARTIFACT == 'true') && secrets.WINSHENG_SIGN_CERT_PEM || '' }}
+          KEY_B64: ${{ (env.PUBLISH == 'true' || env.SIGN_ARTIFACT == 'true') && secrets.WINSHENG_SIGN_KEY_PEM || '' }}
           NOTES_ZH: ${{ inputs.notes_zh }}
           NOTES_EN: ${{ inputs.notes_en }}
           REBUILT: ${{ needs.build-uefi.result }}
@@ -259,9 +267,9 @@ jobs:
           umask 077
           cert=$(mktemp -d)
           trap 'rm -rf "$cert"' EXIT
-          if [[ "$PUBLISH" == true ]]; then
+          if [[ "$PUBLISH" == true || "${SIGN_ARTIFACT:-false}" == true ]]; then
             if [[ -z "$CERT_B64" || -z "$KEY_B64" ]]; then
-              echo "::error::Publishing requires WINSHENG_SIGN_CERT_PEM and WINSHENG_SIGN_KEY_PEM"
+              echo "::error::Signing requires WINSHENG_SIGN_CERT_PEM and WINSHENG_SIGN_KEY_PEM"
               exit 1
             fi
             printf '%s' "$CERT_B64" | base64 --decode > "$cert/winsheng_test.pem"

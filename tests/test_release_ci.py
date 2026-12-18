@@ -106,9 +106,9 @@ class Packaging(Scratch):
             self.assertEqual([p.name for p in (dst / "firmware").iterdir()], ["c"])
 
     def test_bad_zip_paths(self):
-        for name in ("compat/../evil", "esp_files/x\\y", "firmware/C", "firmware/c:alt"):
+        for i, name in enumerate(("compat/../evil", "esp_files/x\\y", "firmware/C", "firmware/c:alt")):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsafe"):
-                assembly.seed(self.base({name: b"extra"}), self.work / name.replace("/", "_"), True)
+                assembly.seed(self.base({name: b"extra"}), self.work / f"invalid-{i}", True)
 
     def test_metadata_and_reproducible_archive(self):
         src = self.work / "src"
@@ -177,11 +177,24 @@ class Workflows(unittest.TestCase):
         self.assertEqual(set(self.release["jobs"]["assemble-and-release"]["needs"]),
                          set(self.release["jobs"]) - {"assemble-and-release"})
 
+    def test_signing_is_independent_of_publication(self):
+        options = self.release[True]["workflow_dispatch"]["inputs"]
+        self.assertIs(options["sign_with_fork_certificate"]["default"], False)
+        self.assertIs(options["publish_release"]["default"], False)
+        env = self.release["jobs"]["assemble-and-release"]["env"]
+        self.assertIn("github.ref == 'refs/heads/main'", env["SIGN_ARTIFACT"])
+        self.assertIn("github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng'", env["SIGN_ARTIFACT"])
+        self.assertNotIn("sign_with_fork_certificate", env["PUBLISH"])
+        publish = next(s for s in self.steps if 'gh release create "$TAG"' in s.get("run", ""))
+        self.assertEqual(publish["if"], "github.event_name == 'push' || inputs.publish_release")
+
     def test_publication_fails_closed(self):
         body = next(s["run"] for s in self.steps if s.get("name") == "Sign, verify and package")
-        for cert, key in (("", ""), ("abc", ""), ("", "abc")):
+        for publish, sign, cert, key in (("true", "false", "", ""), ("true", "false", "abc", ""),
+                                         ("true", "false", "", "abc"), ("false", "true", "", "")):
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", body], capture_output=True,
-                                    env={**os.environ, "PUBLISH": "true", "CERT_B64": cert, "KEY_B64": key})
+                                    env={**os.environ, "PUBLISH": publish, "SIGN_ARTIFACT": sign,
+                                         "CERT_B64": cert, "KEY_B64": key})
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"WINSHENG_SIGN", result.stdout + result.stderr)
 

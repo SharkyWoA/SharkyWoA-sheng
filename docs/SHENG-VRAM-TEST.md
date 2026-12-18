@@ -8,7 +8,7 @@ Release CI sets `SHENG_SGVR_INSTALLER=1`. On the Windows Boot Manager path, the 
 
 Before changing firmware, run `python scripts/check_sheng_vram.py --baseline <new-directory>` on a tablet without a reservation. After restarting into Windows with the previous display driver, run `python scripts/check_sheng_vram.py <same-directory>`. Require exit code 0 before installing the experimental KMD. The check compares the boot time, SGVR record, Windows physical ranges and the drop in usable RAM (128 MiB with 16 MiB tolerance). For upgrades from the 1 GiB test, reuse the original baseline from before any SGVR reservation. Windows should regain 896 MiB. Keep baseline files local.
 
-## KMD 2.19.14.0 with driver metadata
+## KMD 2.19.15.0 with driver metadata
 
 Use a clean `f9ee2ff` KMD checkout. Apply the following patches from the project root in order.
 
