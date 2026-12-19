@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Unit tests for Issue #70 WinPE GptGuard, 6-LUN audit, and ABL N-7 8192B validation."""
+import os
+import re
 import struct
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "installer"))
@@ -41,6 +44,35 @@ class PeGuardTests(unittest.TestCase):
         self.assertIn("call :check_ufs final || goto :stop_unsafe", cmd)
         self.assertIn(":stop_unsafe", cmd)
         self.assertIn("WinShengPeDrivers.cmd", cmd)
+
+    def test_all_winpe_labels_and_final_audit(self):
+        for mode, esp in (("dual", 30), ("single", 27)):
+            args = mode, esp, esp + 1, esp + 2
+            for flash in ("auto", "dualboot", "no", "legacy-slot"):
+                for cmd in (generate_payload.generate_pe_install_cmd(*args, 1, flash_uefi=flash),
+                            generate_payload.generate_pe_update_drivers_cmd(*args, flash_uefi=flash)):
+                    with self.subTest(mode=mode, flash=flash, title=cmd.splitlines()[2]):
+                        labels = re.findall(r"(?mi)^:([a-z0-9_]+)", cmd)
+                        used = re.findall(r"(?i)\b(?:call|goto)\s+:([a-z0-9_]+)", cmd)
+                        self.assertEqual(len(labels), len(set(labels)))
+                        self.assertEqual(set(used) - set(labels) - {"eof"}, set())
+                        success = cmd.split("exit 0", 1)[0]
+                        last_fix = success.rindex("--fix-disk")
+                        self.assertIn("call :check_ufs final || goto :stop_unsafe", success[last_fix:])
+                        self.assertIn("goto :hold_winpe", cmd.split("\r\n:stop_unsafe\r\n", 1)[1])
+
+    def test_reused_payload_does_not_inherit_mode_or_stress(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            argv = ["generate_payload.py", "--mode", "dual", "--skip-iso", "--allow-partial-dist",
+                    "--flash-uefi", "no", "--out", str(out), "--action"]
+            for action, stress in (("update-drivers", "1"), ("install", "0"), ("update-drivers", "0")):
+                with patch.object(sys, "argv", argv + [action]), patch.dict(os.environ, WINSHENG_E2E_STRESS_FLAG=stress):
+                    self.assertEqual(generate_payload.main(), 0)
+                self.assertEqual((out / "WinShengPeDrivers.id").exists(), action == "update-drivers")
+                self.assertEqual((out / "unattend.xml").exists(), action == "install")
+                for parent in (out, out / "WinSheng"):
+                    self.assertEqual((parent / "winsheng_e2e_stress.flag").exists(), stress == "1")
 
     def test_abl_n7_8192_byte_tail_reservation_accepted_strictly(self):
         # Simulate Xiaomi Pad 6S Pro 256GB (stock userdata = 0x3A173BB000, 128 GiB Windows):

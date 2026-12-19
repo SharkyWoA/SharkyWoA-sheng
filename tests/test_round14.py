@@ -61,6 +61,20 @@ class FastbootPaths(unittest.TestCase):
 
 
 class ReleaseGate(unittest.TestCase):
+    def test_pe_guard_library_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "dist").mkdir()
+            (root / "installer").mkdir()
+            helper = root / "installer/pe_guard.py"
+            def guard_errors():
+                return [e for e in release.verify_package(root) if "pe_guard.py" in e]
+            self.assertTrue(guard_errors())
+            helper.write_text("def boot_index(): pass")
+            self.assertIn("inject_wimlib", guard_errors()[0])
+            helper.write_bytes((ROOT / "installer/pe_guard.py").read_bytes())
+            self.assertEqual(guard_errors(), [])
+
     def test_reachability(self):
         cases = [
             ("if True:\n    sys.exit(0)\nmain()", False),
@@ -171,7 +185,7 @@ class WinPE(unittest.TestCase):
 
     def test_binary_contract_and_batch_encoding(self):
         tokens = (b"--verify-part", b"--verify-vol", b"--verify-single-boot",
-                  b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk")
+                  b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk", b"--install-filter")
         bat = (ROOT / "installer/install.bat").read_bytes()
         self.assertNotRegex(bat, rb"(?<!\r)\n|\r(?!\n)")
         host = bat.decode("ascii").split("#===WINSHENG_HOST_HELPER_PY===\r\n")[1]
