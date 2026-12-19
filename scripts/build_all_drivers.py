@@ -14,6 +14,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.driver_identity import stage_inf
+from scripts.patch_sm8550perf_turbo import stage_perf
 from scripts.release_signing import KIT, ROOT, Signer, tool
 from scripts import verify_release_package as verify
 
@@ -204,6 +205,8 @@ def main():
         work = Path(temp)
         for name, patterns, imports in DRIVERS + [(n, [], []) for n in WDK_DRIVERS]:
             src = ROOT / "drivers" / SOURCE_DIRS.get(name, name)
+            if name == "SM8550Perf":
+                src = stage_perf(src, work / "perf-src")
             package = "FpcFingerprint" if name == "WinShengFpc" else name
             out = work / package
             out.mkdir()

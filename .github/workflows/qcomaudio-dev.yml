@@ -17,10 +17,10 @@ jobs:
           persist-credentials: false
       - name: Verify QcomAudio microphone capture
         run: python3 -B -m unittest discover -s tests -p test_qcomaudio_capture.py -v
-      - name: Patch SM8550Perf EPSS turbo rows (sheng)
-        run: python3 scripts/patch_sm8550perf_turbo.py
       - name: Install Clang and the same ARM64 WDK and SDK as Adreno
         run: bash .github/scripts/install_arm64_kit.sh
+      - name: Replay SM8550Perf requests and hardware feedback
+        run: EPSS_CC=clang-18 python3 -B -m unittest discover -s tests -p test_epss.py -v
       - name: Cross-compile drivers (unsigned)
         run: |
           python3 scripts/build_all_drivers.py --with-tools --unsigned \

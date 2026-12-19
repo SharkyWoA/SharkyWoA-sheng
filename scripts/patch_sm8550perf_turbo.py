@@ -1,60 +1,68 @@
 #!/usr/bin/env python3
-"""Allow SM8550 EPSS turbo LUT rows to be used as the top OPPs on Windows.
+"""Prepare the SM8550Perf sources in a separate build directory.
 
-SM8550 EPSS exposes the highest OPP of each cluster as a turbo row
-(core_count == 1): Silver 2016 MHz, Gold 2803.2 MHz, Prime 3187.2 MHz.
-The original SM8550Perf discover_epss_luts() skipped those rows for every
-non-zero domain, which capped best_non_turbo[] at the next non-turbo bin
-(1670.4 / 2707.2 / 2956.8 MHz), so 3.19 GHz was unreachable even when
-prime_cap_khz was "uncapped". Include the turbo rows in the maximum OPP
-selection; the existing thermal governor still limits sustained load.
-
-Also bump the package revision to 2.3.4.0 so the fixed driver replaces the
-previously installed 2.3.3.0 package during an in-place update.
+Retain all EPSS requests, including boost rows. The cached telemetry
+records the hardware response separately. Only the diagnostic build
+provides the on-demand interrupt status read.
 """
 import argparse
+import os
 from pathlib import Path
+import subprocess
 
 OLD = "            if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;"
 NEW = (
-    "            /* SM8550 EPSS turbo rows (core_count==1) are the official top OPPs\n"
-    "             * (Silver 2016 / Gold 2803.2 / Prime 3187.2 MHz); include them. */"
+    "            /* Include boost rows in the request range. EPSS can limit the\n"
+    "             * delivered frequency according to the active core count. */"
 )
 MARKER = "SM8550 EPSS turbo rows (core_count==1) are the official top OPPs"
 OLD_VER = "DriverVer   = 12/13/2026,2.3.3.0"
 NEW_VER = "DriverVer   = 12/17/2026,2.3.4.0"
 
 
+def stage_perf(root: Path, output: Path, diagnostics: bool = False) -> Path:
+    output = output.resolve()
+    if root.resolve() == output:
+        raise ValueError("Use a separate staging directory for SM8550Perf")
+    c = Path("src/SM8550Perf.c")
+    inf = Path("SM8550Perf.inf")
+    source = (root / c).read_text(encoding="utf-8")
+    meta = (root / inf).read_text(encoding="utf-8")
+    if source.count(OLD) == 1 and meta.count(OLD_VER) == 1:
+        source = source.replace(OLD, NEW)
+        meta = meta.replace(OLD_VER, NEW_VER)
+    elif MARKER not in source or NEW_VER not in meta or OLD in source:
+        raise ValueError("Unexpected SM8550Perf sources or INF version")
+    else:
+        source = source.replace("/* " + MARKER + "\n"
+                                "             * (Silver 2016 / Gold 2803.2 / Prime 3187.2 MHz); include them. */",
+                                NEW.lstrip())
+    (output / c.parent).mkdir(parents=True, exist_ok=True)
+    (output / c).write_bytes(source.encode())
+    (output / inf).write_bytes(meta.encode())
+    patches = ["feedback"]
+    if diagnostics:
+        patches.append("diagnostics")
+    for patch in patches:
+        diff = Path(__file__).resolve().with_name(f"sm8550perf-{patch}.patch")
+        subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", diff], cwd=output,
+                       env={**os.environ, "GIT_CEILING_DIRECTORIES": str(output.parent)}, check=True)
+    final = (output / c).read_text(encoding="utf-8")
+    version = "2.3.6.0" if diagnostics else "2.3.5.0"
+    if ("#define IOCTL_PERF_GET_EPSS" not in final or
+            ("#define IOCTL_PERF_SAMPLE_IRQ" in final) != diagnostics or
+            "," + version not in (output / inf).read_text(encoding="utf-8")):
+        raise ValueError(f"Incomplete SM8550Perf {version} build inputs")
+    return output
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", type=Path, default=Path("drivers/SM8550Perf"))
+    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--diagnostics", action="store_true")
     args = ap.parse_args()
-    root = args.root.resolve()
-    src = root / "src" / "SM8550Perf.c"
-    if not src.is_file():
-        raise SystemExit(f"SM8550Perf source tree not found at {root}")
-    text = src.read_text(encoding="utf-8").replace("\r\n", "\n")
-    if MARKER in text:
-        print("[patch] SM8550Perf turbo rows already included")
-    else:
-        if OLD not in text:
-            raise SystemExit("SM8550Perf turbo-skip anchor not found")
-        text = text.replace(OLD, NEW, 1)
-        src.write_text(text, encoding="utf-8", newline="\n")
-        print("[patch] included SM8550 EPSS turbo rows in top OPP selection")
-
-    inf = root / "SM8550Perf.inf"
-    if not inf.is_file():
-        raise SystemExit(f"SM8550Perf.inf not found at {inf}")
-    it = inf.read_text(encoding="utf-8").replace("\r\n", "\n")
-    if NEW_VER in it:
-        print("[patch] SM8550Perf.inf DriverVer already 2.3.4.0")
-    else:
-        if OLD_VER not in it:
-            raise SystemExit("SM8550Perf.inf DriverVer anchor not found")
-        it = it.replace(OLD_VER, NEW_VER, 1)
-        inf.write_text(it, encoding="utf-8", newline="\n")
-        print("[patch] bumped SM8550Perf.inf DriverVer to 2.3.4.0")
+    print(stage_perf(args.root, args.output, args.diagnostics))
     return 0
 
 
