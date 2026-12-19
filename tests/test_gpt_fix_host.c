@@ -7,6 +7,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Isolate simulated Win32 calls from the host CRT and its import libraries. */
+#ifdef _WIN32
+#undef __declspec
+#undef __stdcall
+#define mainCRTStartup MockGptMain
+#define GetStdHandle MockGetStdHandle
+#define GetCommandLineW MockGetCommandLineW
+#define GetLastError MockGetLastError
+#define ExitProcess MockExitProcess
+#define CloseHandle MockCloseHandle
+#define FlushFileBuffers MockFlushFileBuffers
+#define SetFilePointerEx MockSetFilePointerEx
+#define CreateFileW MockCreateFileW
+#define DeviceIoControl MockDeviceIoControl
+#define ReadFile MockReadFile
+#define WriteFile MockWriteFile
+#define RegOpenKeyExW MockRegOpenKeyExW
+#define RegCreateKeyExW MockRegCreateKeyExW
+#define RegQueryValueExW MockRegQueryValueExW
+#define RegSetValueExW MockRegSetValueExW
+#define RegCloseKey MockRegCloseKey
+#endif
 #define __declspec(x)
 #define __stdcall
 #include "../tools/WinShengGptFix.c"
@@ -21,7 +43,8 @@ static uint8_t disk[GPTG_BOOT_READ_BYTES];
 static int volume_count, volume_error, disk_error, bad_bus, fail_read, changed_guid;
 static int other_disk_error, short_output, drop_write;
 static char other_disk;
-static char console, device, writable, volume;
+static char console, device, writable, volume, guard;
+static int guard_reply;
 
 HANDLE GetStdHandle(DWORD n) { return &console; }
 const WCHAR *GetCommandLineW(void) { return command; }
@@ -36,6 +59,10 @@ BOOL SetFilePointerEx(HANDLE h, LARGE_INTEGER pos, LARGE_INTEGER *out, DWORD met
 HANDLE CreateFileW(const WCHAR *path, DWORD access, DWORD share, void *attrs,
                    DWORD creation, DWORD flags, HANDLE template_file) {
     last_error = ERROR_FILE_NOT_FOUND;
+    if (path[4] == 'W' && path[5] == 'i') {
+        assert(access == GENERIC_READ);
+        return guard_reply ? &guard : INVALID_HANDLE_VALUE;
+    }
     if (path[5] == ':') {
         if (path[4] >= 'C' && path[4] < 'C' + volume_count) return &volume;
         if (path[4] == 'Z') {
@@ -57,6 +84,14 @@ HANDLE CreateFileW(const WCHAR *path, DWORD access, DWORD share, void *attrs,
 
 BOOL DeviceIoControl(HANDLE h, DWORD code, void *in, DWORD ni, void *out, DWORD no,
                      DWORD *got, void *overlap) {
+    if (h == &guard) {
+        assert(code == IOCTL_GPTGUARD_GET_STATUS && no == sizeof(GPTGUARD_STATUS_OUT));
+        GPTGUARD_STATUS_OUT *status = out;
+        memset(status, 0, no);
+        status->attached_disks = 6;
+        *got = guard_reply == 1 ? no - 1 : no;
+        return 1;
+    }
     if (code == IOCTL_STORAGE_QUERY_PROPERTY) {
         if (h == &other_disk) return 0;
         assert(no >= 32);
@@ -141,6 +176,14 @@ static void make_disk(uint64_t pelba) {
 
 int main(void) {
     const WCHAR *find = L"tool --find-vol 15:29", *fix = L"tool --fix-disk 15";
+    run(L"tool --guard-status", 1, NULL);
+    assert(strstr(output, "Cannot open") && !opened && !writes);
+    guard_reply = 1;
+    run(L"tool --guard-status", 1, NULL);
+    assert(strstr(output, "GET_STATUS failed") && !opened && !writes);
+    guard_reply = 2;
+    run(L"tool --guard-status", 0, NULL);
+    assert(strstr(output, "attached=6") && !opened && !writes);
     run(find, 2, "");
     volume_count = 1;
     run(find, 0, "C:\r\n");

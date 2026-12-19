@@ -67,7 +67,9 @@ class PeGuardTests(unittest.TestCase):
             argv = ["generate_payload.py", "--mode", "dual", "--skip-iso", "--allow-partial-dist",
                     "--flash-uefi", "no", "--out", str(out), "--action"]
             for action, stress in (("update-drivers", "1"), ("install", "0"), ("update-drivers", "0")):
-                with patch.object(sys, "argv", argv + [action]), patch.dict(os.environ, WINSHENG_E2E_STRESS_FLAG=stress):
+                # Avoid clearing/recreating the native Windows process environment.
+                env = dict(os.environ, WINSHENG_E2E_STRESS_FLAG=stress)
+                with patch.object(sys, "argv", argv + [action]), patch.object(os, "environ", env):
                     self.assertEqual(generate_payload.main(), 0)
                 self.assertEqual((out / "WinShengPeDrivers.id").exists(), action == "update-drivers")
                 self.assertEqual((out / "unattend.xml").exists(), action == "install")
