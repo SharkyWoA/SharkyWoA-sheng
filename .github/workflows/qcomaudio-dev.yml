@@ -15,8 +15,8 @@ jobs:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
-      - name: Patch QcomAudio microphone init (sheng)
-        run: python3 scripts/patch_qcomaudio_mic.py
+      - name: Verify QcomAudio microphone capture
+        run: python3 -B -m unittest discover -s tests -p test_qcomaudio_capture.py -v
       - name: Patch SM8550Perf EPSS turbo rows (sheng)
         run: python3 scripts/patch_sm8550perf_turbo.py
       - name: Install Clang and the same ARM64 WDK and SDK as Adreno

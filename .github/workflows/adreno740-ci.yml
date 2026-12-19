@@ -45,6 +45,7 @@ jobs:
             clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror "drivers/adreno740/kmd/tests/test_${name}_host.c" -o "/tmp/test_${name}"
             "/tmp/test_${name}"
           done
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DAUDIT_TEST tools/WinShengPeAudit.c -o /tmp/test_pe_audit && /tmp/test_pe_audit
       - name: Exercise OpenCL and graphics queue scheduling
         run: |
           clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 \
