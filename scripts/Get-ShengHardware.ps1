@@ -40,6 +40,7 @@ function Get-ShengCpuInventory {
         SmbiosMaxMHz = $null
         ShengCppcTablePresent = $null; SsdtCount = $null; BootPerformance = @()
         CppcDisabledCpus = @()
+        FeedbackDevicePresent = $null; FeedbackProblemCode = $null
         PpmMaxMHz = @(); PpmCurrentMHz = @(); PpmLimitMHz = @()
         PrimeRequestMinMHz = $null; PrimeRequestMaxMHz = $null
         PrimeUserCapMHz = $null; SampleCount = 0; Notes = @()
@@ -154,6 +155,13 @@ namespace Sheng {
             $data.ShengCppcTablePresent = $false
         }
     } catch { $data.Notes += 'ACPI SSDT inventory unavailable' }
+    # Query the live device independently of duplicate SSDT enumeration.
+    try {
+        $devices = @(Get-CimInstance Win32_PnPEntity -Filter "Present=TRUE AND DeviceID LIKE 'ACPI\\SHNG0010\\%'" -ErrorAction Stop)
+        $data.FeedbackDevicePresent = $devices.Count -gt 0
+        if ($devices.Count -eq 1) { $data.FeedbackProblemCode = $devices[0].ConfigManagerErrorCode }
+        if ($devices.Count -gt 1) { $data.Notes += 'Multiple SHNG0010 devices present' }
+    } catch { $data.Notes += 'SHNG0010 PnP inventory unavailable' }
     # Wall time can jump by minutes during early boot. Bound events by the
     # latest kernel start record in the same System log instead of WMI time.
     $data.PerformanceImplementation = @()
@@ -356,6 +364,12 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     }
     if ($null -ne $freq.ShengCppcTablePresent) {
         New-Field CPU 'Sheng CPPC table' $freq.ShengCppcTablePresent 'Windows ACPI inventory, SHNGCPPC'
+    }
+    if ($null -ne $freq.FeedbackDevicePresent) {
+        New-Field CPU 'Feedback device present' $freq.FeedbackDevicePresent 'PnP, ACPI\SHNG0010'
+    }
+    if ($null -ne $freq.FeedbackProblemCode) {
+        New-Field CPU 'Feedback problem code' $freq.FeedbackProblemCode 'PnP, 28 = driver not installed'
     }
     if ($null -ne $freq.SsdtCount) {
         New-Field CPU 'SSDT count' $freq.SsdtCount 'ACPI firmware tables, including duplicate signatures'

@@ -35,6 +35,12 @@ Confirm-Field $fields 'Windows maximum' '2924 MHz'
 Confirm-Field $fields 'Performance implementation' '0'
 $mock.CpuFrequency.ShengCppcTablePresent = $null
 $mock.CpuFrequency.SsdtCount = 2
+$mock.CpuFrequency.FeedbackDevicePresent = $true
+$mock.CpuFrequency.FeedbackProblemCode = 28
+Confirm-Field (Get-ShengFields $mock) 'Feedback device present' $true
+Confirm-Field (Get-ShengFields $mock) 'Feedback problem code' 28
+$mock.CpuFrequency.FeedbackProblemCode = 0
+Confirm-Field (Get-ShengFields $mock) 'Feedback problem code' 0
 $mock.CpuFrequency.LinkedMemoryChannels = 4
 $mock.CpuFrequency.SmbiosMaxMHz = 3187
 $mock.CpuFrequency.SampleCount = 12
