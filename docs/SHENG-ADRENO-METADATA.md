@@ -4,4 +4,10 @@ The 2.19.15.0 driver publishes the sheng hardware metadata from the KMD. It keep
 
 The published properties are C510v2, TSMC 4 nm, 6 shader processors, chip ID 0x43050A01, 128 MiB reserved video memory, 8448 MT/s, Xiaomi board vendor, detected memory vendor, 64-bit width, and LPDDR5 or LPDDR5X tags from the SMBIOS record. The raw SMBIOS parser is bounded and rejects malformed records. It does not invent TDP, ROP/TMU, silicon revision, serial number, part number, or production week when the platform does not provide verified values.
 
-CI applies `scripts/adreno740-shared-memory.patch` followed by `scripts/adreno740-vram-test.patch`. The effective transfer rate is a fixed display value based on a 4224 MHz clock plan. The driver does not change clocks. CPU-Z ARM64 1.06 may display 1056 MHz and omit custom PnP fields.
+CI applies `scripts/adreno740-shared-memory.patch`, `scripts/adreno740-vram-test.patch` and `scripts/adreno740-fault-recovery.patch` in that order. The effective transfer rate is a fixed display value based on a 4224 MHz clock plan. The driver does not change clocks. CPU-Z ARM64 1.06 may display 1056 MHz and omit custom PnP fields.
+
+## 2.19.16.0 fault recovery test build
+
+The hardware metadata stays unchanged. A confirmed SMMU translation fault with a GPU hang interrupt now blocks further submissions until recovery. The driver preserves the first fault snapshot and records the last submit PID for the matching hardware ASID and page table. That PID is a diagnostic hint and may have submitted multiple commands.
+
+Buffer retirement snapshots the last fence on each mapped address space's rings. A newer completed fence on a separate ring no longer hides an older pending reference. Run `python3 tests/replay_adreno_fault.py drivers/adreno740/kmd clang --sanitize` after applying the patches to test the wait and hangcheck policies offline. This test does not identify the origin of a bad GPU address or exercise hardware resets.

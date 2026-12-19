@@ -1,0 +1,591 @@
+diff --git a/Adreno740.inf b/Adreno740.inf
+index 9fe1385..29b58c6 100644
+--- a/Adreno740.inf
++++ b/Adreno740.inf
+@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
+ Class=Display
+ ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
+ Provider=%Provider%
+-DriverVer   = 12/18/2026,2.19.15.0
++DriverVer   = 12/19/2026,2.19.16.0
+ CatalogFile=Adreno740.cat
+ PnpLockdown=1
+ 
+diff --git a/src/a740_sched.h b/src/a740_sched.h
+index 1553284..86b2079 100644
+--- a/src/a740_sched.h
++++ b/src/a740_sched.h
+@@ -186,6 +186,18 @@ static inline int A740RingFull(A740_RING_WAIT *w, uint64_t now100ns,
+ #define A740_RBBM_INT_0_FAULT_MASK          ((1u << 1) | (1u << 4) | (1u << 9) | (1u << 11) | (1u << 23))
+ #define A740_RBBM_STATUS_SHADER_ACTIVE_MASK 0x00E70480u /* TSE|RAS|UCHE|TP|SP|VSC|CCU|RB */
+ 
++/* A stale CB0_FSR format bit (0x400) alone is not a translation fault. */
++#define A740_RBBM_HANG_IRQ (1u << 23)
++static inline int A740TranslationFault(uint32_t irq, uint32_t fsr)
++{
++    return (irq & A740_RBBM_HANG_IRQ) && (fsr & (1u << 1));
++}
++
++static inline uint32_t A740HangcheckErrors(uint32_t pending, int translation)
++{
++    return (pending & A740_RBBM_INT_0_FAULT_MASK) | (translation ? A740_RBBM_HANG_IRQ : 0u);
++}
++
+ /* Mainline include/soc/qcom/tcs.h BCM_TCS_CMD bitfields */
+ #define A740_BCM_TCS_COMMIT_BIT             (1u << 30)
+ #define A740_BCM_TCS_VALID_BIT              (1u << 29)
+diff --git a/src/adreno740.h b/src/adreno740.h
+index c36039b..e5eeaf3 100644
+--- a/src/adreno740.h
++++ b/src/adreno740.h
+@@ -271,6 +271,7 @@ VOID      HwStop(VOID);
+ BOOLEAN   HwReady(VOID);
+ BOOLEAN   HwWedged(VOID);
+ BOOLEAN   HwRecover(VOID);
++VOID      HwRecoverTranslationFault(VOID);
+ ULONG     HwFaultCount(VOID);
+ ULONG     HwSuspendCount(VOID);
+ VOID      HwGetLastFaultInfo(A740_FAULT_INFO *Out);
+diff --git a/src/adreno740.rc b/src/adreno740.rc
+index 54f70ea..37a67de 100644
+--- a/src/adreno740.rc
++++ b/src/adreno740.rc
+@@ -1,6 +1,6 @@
+ 1 VERSIONINFO
+-FILEVERSION     2,19,15,0
+-PRODUCTVERSION  2,19,15,0
++FILEVERSION     2,19,16,0
++PRODUCTVERSION  2,19,16,0
+ FILEFLAGSMASK   0x3fL
+ FILEFLAGS       0x0L
+ FILEOS          0x40004L
+@@ -13,11 +13,11 @@ BEGIN
+         BEGIN
+             VALUE "CompanyName",      "SharkyWoA\0"
+             VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
+-            VALUE "FileVersion",      "2.19.15.0\0"
++            VALUE "FileVersion",      "2.19.16.0\0"
+             VALUE "InternalName",     "Adreno740.sys\0"
+             VALUE "OriginalFilename", "Adreno740.sys\0"
+             VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
+-            VALUE "ProductVersion",   "2.19.15.0\0"
++            VALUE "ProductVersion",   "2.19.16.0\0"
+         END
+     END
+     BLOCK "VarFileInfo"
+diff --git a/src/hw.c b/src/hw.c
+index 125d8d3..164f11e 100644
+--- a/src/hw.c
++++ b/src/hw.c
+@@ -175,6 +175,10 @@ static USHORT g_ActiveAsid = 0u;
+ static ULONG g_FaultCount = 0;
+ static volatile LONG g_SuspendCount = 0;
+ static A740_FAULT_INFO g_LastFaultInfo;
++/* The IRQ and CB0 FSR are both write-to-clear. Keep a confirmed translation
++ * fault until the rings have been rebuilt, independently of the dump reader. */
++static volatile LONG g_TranslationFault;
++static struct { ULONGLONG Ttbr0; ULONG Pid, Fence; } g_Submitter[A740_ASID_TABLE_SIZE];
+ static ULONG g_RingWptr[A740_NR_RINGS];
+ static BOOLEAN g_RingRestoreWptr[A740_NR_RINGS];
+ static ULONG g_RingSubmittedFence[A740_NR_RINGS];
+@@ -2083,6 +2087,9 @@ static BOOLEAN ProgramA740AndStartCpLocked(PUCHAR fwBuf)
+         g_MemptrsVa[MEMPTRS_RING(r) + MEMPTRS_OFF_TTBR0_LO + 1u] = (ULONG)(initDefTtbr0 >> 32);
+         g_MemptrsVa[MEMPTRS_RING(r) + MEMPTRS_OFF_TTBR0_LO + 2u] = 0u;
+     }
++    InterlockedExchange(&g_TranslationFault, 0);
++    InterlockedExchange((volatile LONG *)&g_PendingErrStatus, 0);
++    RtlZeroMemory(g_Submitter, sizeof(g_Submitter));
+     InterlockedIncrement(&g_QueueGeneration);
+     RtlZeroMemory(g_FenceRingTab, sizeof(g_FenceRingTab));
+     g_CurRing = 0u;
+@@ -3863,7 +3870,7 @@ static VOID HwPreemptIrqDirql(VOID)
+         } else {
+             InterlockedExchange(&g_PreemptState, A740_PREEMPT_FAULTED);
+             InterlockedIncrement(&g_PreemptFaults);
+-            g_PendingErrStatus |= A740_RBBM_INT_CP_SW;
++            InterlockedOr((volatile LONG *)&g_PendingErrStatus, A740_RBBM_INT_CP_SW);
+             HwPreemptKeepaliveDirql(FALSE);
+             return;
+         }
+@@ -3980,7 +3987,7 @@ BOOLEAN HwIsr(PBOOLEAN QueueDpc)
+             }
+             if (status & A740_RBBM_INT_ERROR_BITS) {
+                 g_LastRbbmFault = status;
+-                g_PendingErrStatus |= (status & A740_RBBM_INT_ERROR_BITS);
++                InterlockedOr((volatile LONG *)&g_PendingErrStatus, (LONG)(status & A740_RBBM_INT_ERROR_BITS));
+                 InterlockedIncrement(&g_ErrIrqCount);
+                 if (QueueDpc != NULL) *QueueDpc = TRUE;
+             }
+@@ -4543,6 +4550,15 @@ static VOID HwDumpFaultStateLocked(PCSTR Reason, ULONG ErrStatus)
+                        (fsr & (1u << 4)) ? "EXTERNAL"    : "NONE";
+     const char *dir  = (fsynr0 & (1u << 4)) ? "WRITE" : "READ";
+ 
++    if (A740TranslationFault(effErr, fsr)) {
++        InterlockedExchange(&g_TranslationFault, 1);
++    }
++    if (hwAsid != 0u && hwAsid < A740_ASID_TABLE_SIZE && hwTtbr0Pa &&
++        g_Submitter[hwAsid].Ttbr0 == hwTtbr0Pa) {
++        LogPrint("hw: fault address space asid=%u lastSubmitPid=%u lastSubmitFence=%u userVA=%u\n",
++                 (ULONG)hwAsid, g_Submitter[hwAsid].Pid, g_Submitter[hwAsid].Fence,
++                 (ULONG)(faultAddr >= A740_VA_USER_START && faultAddr < HwUserVaEnd()));
++    }
+     g_LastFaultInfo.Count = g_FaultCount;
+     g_LastFaultInfo.Fsr = fsr;
+     g_LastFaultInfo.Far = faultAddr;
+@@ -4719,14 +4735,40 @@ static BOOLEAN HwKeepaliveVote(BOOLEAN On)
+     return FALSE;
+ }
+ 
+-BOOLEAN HwRecover(VOID)
++static BOOLEAN HwRecoverInternal(BOOLEAN TranslationOnly, ULONG Fence, ULONG TimeoutMs)
+ {
+     BOOLEAN ok;
+     KeWaitForSingleObject(&g_HwLock, Executive, KernelMode, FALSE, NULL);
++    /* Another waiter may already have reset the GPU. Never reset its fresh rings. */
++    if ((TranslationOnly && (!g_TranslationFault || !g_HwReady)) ||
++        (Fence && (!g_HwReady || HwIsFenceDone(Fence)))) {
++        ok = g_HwReady;
++        KeReleaseMutex(&g_HwLock, FALSE);
++        return ok;
++    }
++    if (TranslationOnly) ++g_FaultCount;
++    if (Fence) {
++        g_HwWedged = TRUE;
++        g_FaultCount++;
++        if (g_HwReady && g_Kgsl != NULL && g_Smmu != NULL && HwKeepaliveVote(TRUE)) {
++            ULONG cpIntSnap = KgslR32(0x0823u);
++            InterlockedExchange(&g_LastTimeoutCpInt, (LONG)cpIntSnap);
++            LogPrint("hw: WAIT_FENCE(%u) TIMEOUT (%ums)! done=%u rptr=%x wptr=%x status=%x int=%x cpint=%x sc5=%x sc6=%x sc7=%x ib1=%x:%x rem=%x fsr=%x far=%x:%x fenceCtrl=%x\n",
++                     Fence, TimeoutMs, HwCompletedFence(),
++                     KgslR32(0x0806u), KgslR32(0x0807u), KgslR32(0x0210u), KgslR32(0x0201u),
++                     cpIntSnap, KgslR32(0x0888u), KgslR32(0x0889u), KgslR32(0x088Au),
++                     KgslR32(0x0929u), KgslR32(0x0928u), KgslR32(0x092Au),
++                     R32(g_Smmu, CB0_OFF + 0x58u),
++                     R32(g_Smmu, CB0_OFF + 0x64u), R32(g_Smmu, CB0_OFF + 0x60u),
++                     g_Gmu ? GmuDwR32(0x23B10u) : 0u);
++            (void)HwKeepaliveVote(FALSE);
++        }
++    }
+     LogPrint("hw: attempting full GPU reset/recovery (mainline a6xx_recover)...\n");
+     if (g_HwReady && HwKeepaliveVote(TRUE)) {
+         ULONG errSnap = InterlockedExchange((volatile LONG *)&g_PendingErrStatus, 0);
+-        HwDumpFaultStateLocked("recover", errSnap);
++        /* A second dump would overwrite the original fault with FSR=0x400. */
++        if (!g_TranslationFault) HwDumpFaultStateLocked("recover", errSnap);
+         (void)HwKeepaliveVote(FALSE);
+     }
+     /* Preserve user per-process TTBR0 page tables + g_DefaultAs across reset (mainline a6xx_recover) */
+@@ -4741,6 +4783,17 @@ BOOLEAN HwRecover(VOID)
+     return ok;
+ }
+ 
++BOOLEAN HwRecover(VOID)
++{
++    return HwRecoverInternal(FALSE, 0u, 0u);
++}
++
++VOID HwRecoverTranslationFault(VOID)
++{
++    if (g_TranslationFault && KeGetCurrentIrql() == PASSIVE_LEVEL)
++        (void)HwRecoverInternal(TRUE, 0u, 0u);
++}
++
+ ULONGLONG HwTimestamp(VOID)
+ {
+     if (g_HwReady) {
+@@ -4901,6 +4954,7 @@ BOOLEAN HwWaitFenceEx(ULONG Fence, ULONG TimeoutMs, BOOLEAN WedgeOnTimeout)
+                     ULONG rbbmInt0     = KgslR32(0x0201u);
+                     ULONG cpInt        = KgslR32(0x0823u);
+                     (void)HwKeepaliveVote(FALSE);
++                    rbbmInt0 |= A740HangcheckErrors(g_PendingErrStatus, g_TranslationFault);
+                     if (A740HangcheckShouldExtend(prevDoneFence, curDone,
+                                                   prevRptr, curRptr,
+                                                   prevIb1Base, curIb1,
+@@ -4966,24 +5020,15 @@ BOOLEAN HwWaitFenceEx(ULONG Fence, ULONG TimeoutMs, BOOLEAN WedgeOnTimeout)
+         return TRUE;
+     }
+     if (WedgeOnTimeout) {
+-        g_HwWedged = TRUE;
+-        g_FaultCount++;
+-        if (g_HwReady && g_Kgsl != NULL && g_Smmu != NULL && HwKeepaliveVote(TRUE)) {
+-            ULONG cpIntSnap = KgslR32(0x0823u);
+-            InterlockedExchange(&g_LastTimeoutCpInt, (LONG)cpIntSnap);
+-            LogPrint("hw: WAIT_FENCE(%u) TIMEOUT (%ums)! done=%u rptr=%x wptr=%x status=%x int=%x cpint=%x sc5=%x sc6=%x sc7=%x ib1=%x:%x rem=%x fsr=%x far=%x:%x fenceCtrl=%x\n",
+-                     Fence, TimeoutMs, HwCompletedFence(),
+-                     KgslR32(0x0806u), KgslR32(0x0807u), KgslR32(0x0210u), KgslR32(0x0201u),
+-                     cpIntSnap, KgslR32(0x0888u), KgslR32(0x0889u), KgslR32(0x088Au),
+-                     KgslR32(0x0929u), KgslR32(0x0928u), KgslR32(0x092Au),
+-                     R32(g_Smmu, CB0_OFF + 0x58u),
+-                     R32(g_Smmu, CB0_OFF + 0x64u), R32(g_Smmu, CB0_OFF + 0x60u),
+-                     g_Gmu ? GmuDwR32(0x23B10u) : 0u);
+-            (void)HwKeepaliveVote(FALSE);
++        if (g_TranslationFault) {
++            HwRecoverTranslationFault();
++            return FALSE;
+         }
+-        if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
+-            (void)HwRecover();
++        if (KeGetCurrentIrql() != PASSIVE_LEVEL) {
++            g_HwWedged = TRUE;
++            return FALSE;
+         }
++        (void)HwRecoverInternal(FALSE, Fence, TimeoutMs);
+     }
+     return FALSE;
+ }
+@@ -5664,12 +5709,20 @@ NTSTATUS HwSubmitPrioEx(ULONG Prio, A740_AS *As, const ULONGLONG *IbIova, const
+ 
+     /* Capture any asynchronous RBBM error IRQ into adreno740_crash.log cleanly at PASSIVE_LEVEL */
+     ULONG errSt = InterlockedExchange((volatile LONG *)&g_PendingErrStatus, 0);
+-    if (errSt != 0u) {
++    if (errSt != 0u && !g_TranslationFault) {
+         if (HwKeepaliveVote(TRUE)) {
+             HwDumpFaultStateLocked("rbbm_err_irq", errSt);
+             (void)HwKeepaliveVote(FALSE);
++        } else {
++            InterlockedOr((volatile LONG *)&g_PendingErrStatus, (LONG)errSt);
+         }
+     }
++    if (g_TranslationFault) {
++        /* Caller drops the cross-ring lock before recovering. No fence is
++         * allocated and no old command buffer is replayed after restart. */
++        KeReleaseMutex(&g_HwLock, FALSE);
++        return STATUS_DEVICE_HARDWARE_ERROR;
++    }
+ 
+     /* Mainline a7xx_submit() + a6xx_set_pagetable(): emit real CP_SMMU_TABLE_UPDATE (0x53)
+      * whenever the submitting context uses a different TTBR0 / ASID / CtxSeqno on this ring,
+@@ -5759,6 +5812,9 @@ NTSTATUS HwSubmitPrioEx(ULONG Prio, A740_AS *As, const ULONGLONG *IbIova, const
+         targetAs->LastRingFence[ring] = seq;
+         targetAs->LastSubmitFence = seq;
+         if (targetAs->Asid < A740_ASID_TABLE_SIZE) {
++            g_Submitter[targetAs->Asid].Ttbr0 = targetAs->L1Pa;
++            g_Submitter[targetAs->Asid].Pid = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
++            g_Submitter[targetAs->Asid].Fence = seq;
+             InterlockedExchange(&g_AsidLastFence[targetAs->Asid], (LONG)seq);
+         }
+     }
+@@ -5923,6 +5979,7 @@ NTSTATUS HwSubmitPrio(ULONG Prio, const ULONGLONG *IbIova, const ULONG *IbDwords
+     A740_RING_WAIT space = {0};
+     for (;;) {
+         NTSTATUS st = HwSubmitPrioEx(Prio, g_DefaultAs, IbIova, IbDwords, NULL, Count, Fence, 0u, &space, NULL);
++        if (st == STATUS_DEVICE_HARDWARE_ERROR) HwRecoverTranslationFault();
+         if (st != STATUS_RETRY) return st;
+         SleepMs(1u);
+     }
+diff --git a/src/msm.c b/src/msm.c
+index 586dc4e..090d810 100644
+--- a/src/msm.c
++++ b/src/msm.c
+@@ -592,7 +592,7 @@ static VOID BoRemoveFromPurgeLruLocked(A740_BO *Bo)
+ 
+ /* Lock-free per-BO active device ASID tracker: records every per-device A740_AS ASID
+  * that maps or submits this BO (including Turnip VM_BIND & SET_IOVA), so DIRQL-safe
+- * MsmBoLastFenceFast() and PASSIVE BoMaxInFlightFenceLocked() NEVER miss in-flight GPU work
++ * MsmBoLastFenceFast() and PASSIVE BoPendingFenceLocked() NEVER miss in-flight GPU work
+  * submitted on dev->MsmAs->Asid (which differs from dev->Process->Asid!). */
+ static VOID BoTrackAsid(A740_BO *Bo, USHORT Asid)
+ {
+@@ -616,37 +616,74 @@ static VOID BoTrackAsid(A740_BO *Bo, USHORT Asid)
+     InterlockedExchange(&Bo->ActiveAsids[A740_BO_MAX_ACTIVE_ASIDS - 1u], (LONG)Asid);
+ }
+ 
+-/* Compute the highest in-flight GPU fence that could still reference Bo, covering both
+- * explicit submit->bos[] (Bo->LastFence) AND BDA / suballocator / global / VM_BIND buffers
+- * mapped into any A740_AS (HwAsLastFence(v->As) + Bo->ActiveAsids[]). Called with g_BoLock HELD. */
+-static ULONG BoMaxInFlightFenceLocked(A740_BO *Bo)
++/* Fence numbers are global, completion is per FIFO. A newer completed
++ * compositor fence cannot retire an older in-flight graphics reference. */
++typedef struct {
++    ULONG Ring[A740_NR_RINGS];
++    ULONG Explicit;
++    ULONG Owner;
++    ULONG Active[A740_BO_MAX_ACTIVE_ASIDS];
++} BO_FENCES;
++
++static VOID CollectAsFences(BO_FENCES *Set, A740_AS *As)
+ {
+-    ULONG waitFence = Bo->LastFence;
+-    if (Bo->OwnerAsid != 0u) {
+-        ULONG oFence = HwAsidLastFence(Bo->OwnerAsid);
+-        if (oFence != 0u && (waitFence == 0u || (LONG)(oFence - waitFence) > 0)) {
+-            waitFence = oFence;
+-        }
++    if (!As) return;
++    for (ULONG r = 0; r < A740_NR_RINGS; ++r) {
++        ULONG f = HwAsLastRingFence(As, r);
++        if (f && (!Set->Ring[r] || (LONG)(f - Set->Ring[r]) > 0)) Set->Ring[r] = f;
+     }
+-    for (ULONG i = 0u; i < A740_BO_MAX_ACTIVE_ASIDS; i++) {
++}
++
++/* Take a finite snapshot under g_BoLock. Do not chase unrelated future
++ * submissions in the same address space while waiting for this buffer. */
++static VOID CollectBoFencesLocked(BO_FENCES *Set, A740_BO *Bo)
++{
++    Set->Explicit = Bo->LastFence;
++    if (Bo->OwnerAsid) Set->Owner = HwAsidLastFence(Bo->OwnerAsid);
++    for (ULONG i = 0; i < A740_BO_MAX_ACTIVE_ASIDS; ++i) {
+         USHORT asid = (USHORT)InterlockedCompareExchange(&Bo->ActiveAsids[i], 0, 0);
+-        if (asid != 0u) {
+-            ULONG aFence = HwAsidLastFence(asid);
+-            if (aFence != 0u && (waitFence == 0u || (LONG)(aFence - waitFence) > 0)) {
+-                waitFence = aFence;
+-            }
+-        }
++        if (asid) Set->Active[i] = HwAsidLastFence(asid);
+     }
+     for (PLIST_ENTRY e = Bo->Vmas.Flink; e != &Bo->Vmas; e = e->Flink) {
+         A740_BO_VMA *v = CONTAINING_RECORD(e, A740_BO_VMA, Link);
+-        if (v->As != NULL) {
+-            ULONG asFence = HwAsLastFence(v->As);
+-            if (asFence != 0u && (waitFence == 0u || (LONG)(asFence - waitFence) > 0)) {
+-                waitFence = asFence;
+-            }
+-        }
++        CollectAsFences(Set, v->As);
+     }
+-    return waitFence;
++}
++
++static ULONG PendingFence(const BO_FENCES *Set)
++{
++    if (Set->Explicit && !HwIsFenceDonePublic(Set->Explicit)) return Set->Explicit;
++    for (ULONG r = 0; r < A740_NR_RINGS; ++r)
++        if (Set->Ring[r] && !HwIsFenceDonePublic(Set->Ring[r])) return Set->Ring[r];
++    if (Set->Owner && !HwIsFenceDonePublic(Set->Owner)) return Set->Owner;
++    for (ULONG i = 0; i < A740_BO_MAX_ACTIVE_ASIDS; ++i)
++        if (Set->Active[i] && !HwIsFenceDonePublic(Set->Active[i])) return Set->Active[i];
++    return 0u;
++}
++
++static BOOLEAN DrainFences(const BO_FENCES *Set)
++{
++    ULONG f;
++    for (ULONG i = 0; i < A740_NR_RINGS + A740_BO_MAX_ACTIVE_ASIDS + 2u; ++i) {
++        f = PendingFence(Set);
++        if (!f) return TRUE;
++        if (!HwWaitFence(f, 2000u) && !HwIsFenceDonePublic(f)) return FALSE;
++    }
++    return PendingFence(Set) == 0u;
++}
++
++static BOOLEAN DrainAsFences(A740_AS *As)
++{
++    BO_FENCES set = {0};
++    CollectAsFences(&set, As);
++    return DrainFences(&set);
++}
++
++static ULONG BoPendingFenceLocked(A740_BO *Bo)
++{
++    BO_FENCES set = {0};
++    CollectBoFencesLocked(&set, Bo);
++    return PendingFence(&set);
+ }
+ 
+ static VOID MsmSleepUs(ULONG Us);
+@@ -682,11 +719,13 @@ static VOID BoFreeLockedEx(A740_BO *Bo, BOOLEAN ForceCleanup, BOOLEAN ReplaceWit
+                 }
+                 continue;
+             }
+-            ULONG waitFence = BoMaxInFlightFenceLocked(Bo);
+-            if (waitFence != 0u && !HwIsFenceDonePublic(waitFence)) {
++            BO_FENCES set = {0};
++            CollectBoFencesLocked(&set, Bo);
++            ULONG waitFence = PendingFence(&set);
++            if (waitFence) {
+                 Bo->Refs = 1; /* keep alive while unlocked */
+                 KeReleaseMutex(&g_BoLock, FALSE);
+-                BOOLEAN done = HwWaitFence(waitFence, 2000u);
++                BOOLEAN done = DrainFences(&set);
+                 KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
+                 if (!done) {
+                     LogPrint("msm: retain BO %u (fence %u incomplete)\n", Bo->Handle, waitFence);
+@@ -695,12 +734,15 @@ static VOID BoFreeLockedEx(A740_BO *Bo, BOOLEAN ForceCleanup, BOOLEAN ReplaceWit
+                 if (--Bo->Refs != 0) {
+                     return; /* re-referenced while waiting */
+                 }
+-                if (Bo->SubmitPins > 0u) {
+-                    continue;
+-                }
++                if (Bo->SubmitPins || Bo->LastFence != set.Explicit) continue;
+             }
+             break;
+         }
++        if (Bo->SubmitPins || (Bo->LastFence && !HwIsFenceDonePublic(Bo->LastFence))) {
++            Bo->Refs = 1;
++            LogPrint("msm: retaining busy BO %u after drain limit\n", Bo->Handle);
++            return;
++        }
+     }
+ 
+     BoRemoveFromPurgeLruLocked(Bo);
+@@ -1031,29 +1073,24 @@ static BOOLEAN BoWaitInFlightLocked(A740_BO *Bo, A740_AS *As)
+             }
+             continue;
+         }
+-        ULONG waitFence = Bo->LastFence;
+-        if (As != NULL) {
+-            ULONG asFence = HwAsLastFence(As);
+-            if (asFence != 0u && (waitFence == 0u || (LONG)(asFence - waitFence) > 0)) {
+-                waitFence = asFence;
+-            }
+-        }
+-        if (waitFence != 0u && !HwIsFenceDonePublic(waitFence)) {
++        BO_FENCES set = {0};
++        set.Explicit = Bo->LastFence;
++        CollectAsFences(&set, As);
++        if (PendingFence(&set)) {
+             Bo->Refs++;
+             KeReleaseMutex(&g_BoLock, FALSE);
+-            (void)HwWaitFence(waitFence, 2000u);
++            BOOLEAN done = DrainFences(&set);
+             KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
+             if (--Bo->Refs == 0) {
+                 BoFreeLocked(Bo, FALSE);
+                 return FALSE;
+             }
+-            if (Bo->SubmitPins > 0u) {
+-                continue;
+-            }
++            if (!done) return FALSE;
++            if (Bo->SubmitPins || Bo->LastFence != set.Explicit) continue;
+         }
+-        break;
++        return TRUE;
+     }
+-    return TRUE;
++    return FALSE;
+ }
+ 
+ static VOID BoDetachAsVmaLocked(A740_BO *Bo, A740_AS *As, PLIST_ENTRY OutList)
+@@ -1084,10 +1121,7 @@ VOID MsmReleaseOwner(PVOID Owner)
+         A740_DEVICE *dev = (A740_DEVICE *)Owner;
+         devAs = (A740_AS *)InterlockedCompareExchangePointer((PVOID volatile *)&dev->MsmAs, NULL, NULL);
+         if (devAs != NULL) {
+-            ULONG lastFence = HwAsLastFence(devAs);
+-            if (lastFence != 0u && !HwIsFenceDonePublic(lastFence)) {
+-                (void)HwWaitFence(lastFence, 2000u);
+-            }
++            (void)DrainAsFences(devAs);
+         }
+     }
+ 
+@@ -1175,7 +1209,9 @@ VOID MsmReleaseOwner(PVOID Owner)
+                 }
+             }
+             if (hitBo == NULL) break;
++            ULONG hitHandle = hitBo->Handle;
+             if (!BoWaitInFlightLocked(hitBo, devAs)) {
++                if (BoGet(hitHandle) == hitBo) break; /* leave the live VMA referenced */
+                 continue;
+             }
+             hitSz = hitBo->Size;
+@@ -1282,8 +1318,8 @@ SIZE_T MsmShrinkPurge(SIZE_T TargetBytes)
+                 cand->Refs == 1 &&
+                 cand->SubmitPins == 0u &&
+                 IsListEmpty(&cand->Maps)) {
+-                ULONG candFence = BoMaxInFlightFenceLocked(cand);
+-                if (candFence == 0u || HwIsFenceDonePublic(candFence)) {
++                ULONG candFence = BoPendingFenceLocked(cand);
++                if (candFence == 0u) {
+                     victim = cand;
+                     break;
+                 }
+@@ -1402,8 +1438,8 @@ static BOOLEAN BoCanEvictLocked(A740_BO *Bo, ULONGLONG Now100ns, ULONGLONG MinId
+         (Now100ns - Bo->LastUsed100ns) < MinIdle100ns) {
+         return FALSE;
+     }
+-    ULONG fence = BoMaxInFlightFenceLocked(Bo);
+-    if (fence != 0u && !HwIsFenceDonePublic(fence)) return FALSE;
++    ULONG fence = BoPendingFenceLocked(Bo);
++    if (fence != 0u) return FALSE;
+     return TRUE;
+ }
+ 
+@@ -1743,8 +1779,8 @@ SIZE_T MsmShrinkEvict(SIZE_T TargetBytes, ULONGLONG MinIdle100ns)
+             IsListEmpty(&victim->Maps) &&
+             InterlockedCompareExchange(&victim->DisplaySeen, 0, 0) == 0 &&
+             InterlockedCompareExchange(&victim->UntrackedAccess, 0, 0) == 0) {
+-            ULONG fence = BoMaxInFlightFenceLocked(victim);
+-            if (fence == 0u || HwIsFenceDonePublic(fence)) {
++            ULONG fence = BoPendingFenceLocked(victim);
++            if (fence == 0u) {
+                 ULONG curVmaCnt = 0u;
+                 BOOLEAN vmasMatch = TRUE;
+                 for (PLIST_ENTRY ve = victim->Vmas.Flink; ve != &victim->Vmas; ve = ve->Flink) {
+@@ -2446,7 +2482,7 @@ static NTSTATUS GemInfo(struct drm_msm_gem_info *A, PVOID Owner)
+                 break;
+             }
+             if (!BoWaitInFlightLocked(bo, as)) {
+-                st = STATUS_SUCCESS;
++                st = STATUS_DEVICE_HARDWARE_ERROR;
+                 break;
+             }
+             A740_BO_VMA *v = BoFindVmaLocked(bo, as);
+@@ -3782,6 +3818,7 @@ static NTSTATUS Submit(struct drm_msm_gem_submit *A, PVOID Owner, A740_SUBMIT_TI
+         ULONGLONG start = Timing ? A740Time100ns() : 0;
+         st = HwSubmitPrioEx(submitPrio, submitAs, ib, dw, ibCtxRestore, n_ib, &fence, queueTag, &space, Timing);
+         if (shared) KeReleaseMutex(&g_CrossRingSubmitLock, FALSE);
++        if (st == STATUS_DEVICE_HARDWARE_ERROR) HwRecoverTranslationFault();
+         if (Timing) Timing->Hw += A740Time100ns() - start;
+         if (st != STATUS_RETRY) break;
+         if (Timing) start = A740Time100ns();
+@@ -4026,9 +4063,9 @@ static NTSTATUS VmBind(struct drm_msm_vm_bind *A, PVOID Owner)
+             break;
+         case MSM_VM_BIND_OP_RELEASE: {
+             if (!waitedAsFence) {
+-                ULONG asFence = HwAsLastFence(targetAs);
+-                if (asFence != 0u && !HwIsFenceDonePublic(asFence)) {
+-                    (void)HwWaitFence(asFence, 2000u);
++                if (!DrainAsFences(targetAs)) {
++                    st = STATUS_DEVICE_HARDWARE_ERROR;
++                    break;
+                 }
+                 waitedAsFence = TRUE;
+             }
+@@ -4092,9 +4129,9 @@ static NTSTATUS VmBind(struct drm_msm_vm_bind *A, PVOID Owner)
+             break;
+         case MSM_VM_BIND_OP_UNMAP: {
+             if (!waitedAsFence) {
+-                ULONG asFence = HwAsLastFence(targetAs);
+-                if (asFence != 0u && !HwIsFenceDonePublic(asFence)) {
+-                    (void)HwWaitFence(asFence, 2000u);
++                if (!DrainAsFences(targetAs)) {
++                    st = STATUS_DEVICE_HARDWARE_ERROR;
++                    break;
+                 }
+                 waitedAsFence = TRUE;
+             }
+@@ -5110,7 +5147,7 @@ static ULONG MsmReadPresentFence(A740_ALLOCATION *Al, BOOLEAN Locked)
+     BOOLEAN pinned = (BOOLEAN)(Bo->SubmitPins != 0u);
+     fence = (ULONG)InterlockedCompareExchange(&Bo->LastWriteFence, 0, 0);
+     if (!MsmExplicitProducer(&Al->Desc, Bo->Handle, Bo->Size, fence, pinned, Bo->UntrackedAccess)) {
+-        fence = Locked ? BoMaxInFlightFenceLocked(Bo) : MsmBoLastFenceFast(Bo);
++        fence = Locked ? BoPendingFenceLocked(Bo) : MsmBoLastFenceFast(Bo);
+     }
+     return fence;
+ }
+@@ -5528,12 +5565,17 @@ VOID MsmBoVidMmEvictPages(A740_BO *Bo, PVOID BackingAlloc, BOOLEAN DetachOwner)
+             KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
+             continue;
+         }
+-        ULONG waitFence = BoMaxInFlightFenceLocked(Bo);
+-        if (waitFence != 0u && !HwIsFenceDonePublic(waitFence)) {
++        BO_FENCES set = {0};
++        CollectBoFencesLocked(&set, Bo);
++        if (PendingFence(&set)) {
+             KeReleaseMutex(&g_BoLock, FALSE);
+-            (void)HwWaitFence(waitFence, 2000u);
++            BOOLEAN done = DrainFences(&set);
+             KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
+-            if (Bo->SubmitPins > 0u) continue;
++            if (!done && HwReady()) {
++                LogPrint("msm: VidMm fence drain failed for BO %u\n", Bo->Handle);
++                continue;
++            }
++            if (Bo->SubmitPins || Bo->LastFence != set.Explicit) continue;
+         }
+         break;
+     }

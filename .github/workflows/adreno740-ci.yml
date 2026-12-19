@@ -25,8 +25,8 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
-      - name: Apply sheng memory reporting and SGVR patches
-        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch
+      - name: Apply sheng memory, SGVR and fault recovery patches
+        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch ../../../scripts/adreno740-fault-recovery.patch
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_gpu_host.c drivers/adreno740/kmd/src/a740_sched.c drivers/adreno740/kmd/src/dp.c drivers/adreno740/umd/d3d12/fd740_d3d12umd.c -o /tmp/test_gpu && /tmp/test_gpu
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_dp_audio_host.c drivers/adreno740/kmd/src/dp.c -o /tmp/test_dp_audio && /tmp/test_dp_audio
@@ -46,6 +46,8 @@ jobs:
             "/tmp/test_${name}"
           done
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DAUDIT_TEST tools/WinShengPeAudit.c -o /tmp/test_pe_audit && /tmp/test_pe_audit
+      - name: Replay SMMU faults and out-of-order fence completion offline
+        run: python3 tests/replay_adreno_fault.py drivers/adreno740/kmd clang-18 --sanitize
       - name: Exercise OpenCL and graphics queue scheduling
         run: |
           clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 \
@@ -62,8 +64,8 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
-      - name: Apply sheng memory reporting and SGVR patches
-        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch
+      - name: Apply sheng memory, SGVR and fault recovery patches
+        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch ../../../scripts/adreno740-fault-recovery.patch
       - name: Patch internal EDID monitor name (sheng)
         shell: powershell
         run: |
