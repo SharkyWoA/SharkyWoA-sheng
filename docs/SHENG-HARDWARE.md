@@ -2,11 +2,19 @@
 
 ## 12 GB 版 Windows CPU 频率测试
 
-`UEFI-sheng-12gb-cppc-test.img` 保留 DDR 识别与速率估算，直接启动 `\EFI\Microsoft\Boot\bootmgfw.efi` 时尝试安装 `SHNGCPPC` 表。请选择 Windows Boot Manager。镜像只适用于 12 GB 版 sheng，可能影响启动或休眠，恢复可能需要另一台电脑。日常版不安装此表。
+`UEFI-sheng-12gb-cppc-test.img` 仅适用于 12 GB 版 sheng。`28ba988` 保留 DDR 识别、四通道记录和 128 MiB 的 SGVR 显存预留。选择 Windows Boot Manager 直接启动 `\EFI\Microsoft\Boot\bootmgfw.efi` 时，固件尝试安装 `SHNGCPPC` 表。日常版和安装包不启用本次 CPU 试验。刷写测试版可能影响启动或休眠，恢复可能需要另一台电脑。
 
-测试版为 8 个 CPU 提供 ACPI `_CPC` v3 和 `_PSD`。三个域按设备树的最高工作档申报 2016、2803、3187 MHz，暂将最高档作为标称参考值。这一假设未经持续负载验证。反馈使用 Arm AMU 的周期和参考计数器，假设参考时钟为 19.2 MHz。引导核心的 AMU 特性或计时器频率不匹配时会跳过安装。
+### 基准速度与加速档
 
-此版指定自主选档。`SM8550Perf` 继续负责调频和温控。`Desired` 和 `Performance Limited` 位于独立的 ACPI NVS 内存页，尚未与调频驱动交换数据，Windows 不能通过它们设置频率或读取真实热限制。未修改电压、硬件频率表或温度阈值。
+测试版为 8 个核心提供 ACPI `_CPC` v3 和 `_PSD`。设备树给出的三个域的最高档分别为 2016、2803.2、3187.2 MHz。旧版把最高档同时作为标称值。新版读取 EPSS 频率表，按照 [Linux 高通驱动的加速标志](https://github.com/torvalds/linux/blob/master/drivers/cpufreq/qcom-cpufreq-hw.c) 区分常规档和加速档，用最高常规档推算 `NominalPerformance` 和 `NominalFrequency`，保留 `HighestPerformance`。若超大核最高常规档为 2956.8 MHz，表中标称值为 2957 MHz。该推算不能代替厂商的持续性能标定。三个域中任一频率表无效或边界与设备树不符时，跳过整张表。引导调试输出中 `CPPC domain` 后两项以 100 kHz 为单位。
+
+反馈仍依赖 Arm AMU 周期和参考计数器。引导核心缺少预期的 AMU 特性或计时器频率不为 19.2 MHz 时跳过安装。Windows 还会检查 AMU 计数器启用状态，固件不会强制开启计数器。`28ba988` 将自主模式的 `Desired` 和 `Performance Limited` 存储移到独立的保留页，以测试 Windows 的非缓存映射。它们尚未与调频驱动交换数据，Windows 不能通过它们设置频率或读取真实热限制。`SM8550Perf` 继续负责调频和温控。此试验不改电压、硬件频率表或温度阈值。事件 54 的原因还未确认。
+
+### 在 Windows ARM64 上对比频率
+
+`tools/WinShengCpuVerify.c` 可用文件开头的 llvm-mingw 命令编译。手动运行 `WinShengCpuVerify.exe` 会短暂占用 CPU 7，采集 16 个约 10 毫秒的窗口。程序只读 `SM8550Perf` 状态，在用户模式读取 PMU 周期计数器，以周期差除以经过时间，估算每个窗口的平均 MHz。检测到温控介入、传感器温度达到 90°C 或状态异常时停止。该工具不会安装驱动，也不随开机运行。
+
+在一台 12 GB 设备上，Windows PPM 报告 2924 MHz。一次测试的 16 个窗口两端驱动均请求 3187.2 MHz，最高窗口均值约 2955 MHz。窗口两端请求相同不能保证中途频率恒定。短采样不能排除更短的加速，也无法单独判断硬件限制来源。
 
 重启后查看 `Get-ShengHardware.ps1 -Json` 的以下结果。独立包的 `before-cppc.json` 记录刷入前状态。
 
