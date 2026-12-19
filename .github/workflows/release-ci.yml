@@ -257,8 +257,8 @@ jobs:
           path: inputs/uefi
       - name: Sign, verify and package
         env:
-          CERT_B64: ${{ (env.PUBLISH == 'true' || env.SIGN_ARTIFACT == 'true') && secrets.WINSHENG_SIGN_CERT_PEM || '' }}
-          KEY_B64: ${{ (env.PUBLISH == 'true' || env.SIGN_ARTIFACT == 'true') && secrets.WINSHENG_SIGN_KEY_PEM || '' }}
+          CERT_B64: ${{ (env.PUBLISH == 'true' || env.SIGN_ARTIFACT == 'true') && secrets.WINSHENG_SIGN_CERT_V2_PEM || '' }}
+          KEY_B64: ${{ (env.PUBLISH == 'true' || env.SIGN_ARTIFACT == 'true') && secrets.WINSHENG_SIGN_KEY_V2_PEM || '' }}
           NOTES_ZH: ${{ inputs.notes_zh }}
           NOTES_EN: ${{ inputs.notes_en }}
           REBUILT: ${{ needs.build-uefi.result }}
@@ -269,12 +269,12 @@ jobs:
           trap 'rm -rf "$cert"' EXIT
           if [[ "$PUBLISH" == true || "${SIGN_ARTIFACT:-false}" == true ]]; then
             if [[ -z "$CERT_B64" || -z "$KEY_B64" ]]; then
-              echo "::error::Signing requires WINSHENG_SIGN_CERT_PEM and WINSHENG_SIGN_KEY_PEM"
+              echo "::error::Signing requires WINSHENG_SIGN_CERT_V2_PEM and WINSHENG_SIGN_KEY_V2_PEM"
               exit 1
             fi
             printf '%s' "$CERT_B64" | base64 --decode > "$cert/winsheng_test.pem"
             printf '%s' "$KEY_B64" | base64 --decode > "$cert/winsheng_test.key"
-            expected=babc3e2d89e24f388fd27737cdf7feee9678e32e1513cdee90fef2a8445196bc
+            expected=20e5add347cb79a9c02da875fd1f183ec365316bf69519935f4fc18305deab83
           elif [[ "$PUBLISH" == false ]]; then
             expected=$(python3 -c 'from pathlib import Path; import sys; from scripts.release_signing import Signer; print(Signer(Path(sys.argv[1]), generate=True).sha256)' "$cert")
           else

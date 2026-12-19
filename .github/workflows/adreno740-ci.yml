@@ -8,6 +8,7 @@ on:
       - '.gitmodules'
       - 'drivers/adreno740/**'
       - 'scripts/adreno740-*.patch'
+      - 'scripts/driver_identity.py'
       - 'tests/replay_adreno_fault.py'
       - 'tests/test_opencl_priority.c'
   pull_request:
@@ -17,6 +18,7 @@ on:
       - '.gitmodules'
       - 'drivers/adreno740/**'
       - 'scripts/adreno740-*.patch'
+      - 'scripts/driver_identity.py'
       - 'tests/replay_adreno_fault.py'
       - 'tests/test_opencl_priority.c'
   workflow_dispatch:
@@ -84,6 +86,8 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $rcPath = 'drivers/adreno740/kmd/src/adreno740.rc'
+          [IO.File]::WriteAllText($rcPath, [IO.File]::ReadAllText($rcPath).Replace('SharkyWoA', 'Xiaomi'))
           $p = 'drivers/adreno740/kmd/src/disp.c'
           $old = 'RtlCopyMemory(&edid[95], "Xiaomi Pad 6S", 13);'
           $new = 'RtlCopyMemory(&edid[95], "Pad 6S Pro   ", 13);'
@@ -204,7 +208,8 @@ jobs:
             /link "/LIBPATH:$umLib\um\arm64" "/LIBPATH:$umLib\ucrt\arm64" "/LIBPATH:$msvcLib"
           if ($LASTEXITCODE -ne 0) { throw "cl fd740_d3d12umd.dll failed" }
 
-          Copy-Item drivers\adreno740\kmd\Adreno740.inf "$outDir\Adreno740.inf"
+          python -c "from pathlib import Path; from scripts.driver_identity import stage_inf; stage_inf(Path('drivers/adreno740/kmd/Adreno740.inf'), Path(r'$outDir/Adreno740.inf'))"
+          if ($LASTEXITCODE) { throw 'Cannot stage Adreno INF' }
           Get-ChildItem $outDir | Select-Object Name, Length
 
       - name: Compile & Run Native Windows WDDM D3D12 & D3D11 DXVK UMD Mock Tests
@@ -317,6 +322,7 @@ jobs:
       - name: Cross-compile adreno740_d3d11umd.dll (ARM64X Global Pure-DXVK + 7 Iris Video Profiles)
         run: |
           WDK_INC=$(ls -d /tmp/wdk/c/Include/* | head -n 1)
+          sed -i 's/SharkyWoA \/ Qualcomm/Xiaomi \/ Qualcomm/g' drivers/adreno740/umd/d3d11/a740_d3d11umd.rc
           make -C "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d11" -j"$(nproc)" \
             PREFIX=aarch64-w64-mingw32 \
             EXTRA_FLAGS=-marm64x \
@@ -425,6 +431,7 @@ jobs:
       - name: Cross-compile adreno740_d3d11umd_x86.dll (32-bit x86 WOW64 Global Pure-DXVK)
         run: |
           WDK_INC=$(ls -d /tmp/wdk/c/Include/* | head -n 1)
+          sed -i 's/SharkyWoA \/ Qualcomm/Xiaomi \/ Qualcomm/g' drivers/adreno740/umd/d3d11/a740_d3d11umd.rc
           make -C "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d11" -j"$(nproc)" \
             PREFIX=i686-w64-mingw32 \
             EXTRA_LDFLAGS="-Wl,--kill-at -Wl,--enable-stdcall-fixup" \

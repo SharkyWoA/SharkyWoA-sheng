@@ -267,7 +267,7 @@ namespace Sheng.Inventory {
                     }
                     // Node zero, physical adapter zero. sheng's KMD returns its last
                     // requested frequency. Report memory fields separately from live telemetry.
-                    if (r.WddmVersion != null && d.Description.IndexOf("Adreno 740", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    if (r.WddmVersion != null && System.Text.RegularExpressions.Regex.IsMatch(d.Description, @"(?i)\bAdreno(?:\(TM\)|\u2122)?\s+740\b")) {
                         q.Type = 61; // KMTQAITYPE_NODEPERFDATA, WDDM 2.4+
                         q.Size = 56;
                         for (int off = 0; off < q.Size; off += 8) Marshal.WriteInt64(q.Buffer, off, 0);
@@ -430,7 +430,7 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     }
 
     $gpu = $Inventory.GpuMemory
-    if ($gpu.Name -notmatch 'Adreno 740' -or $gpu.SoftwareDevice -eq $true) { return }
+    if ($gpu.Name -notmatch '\bAdreno(?:\(TM\)|\u2122)?\s+740\b' -or $gpu.SoftwareDevice -eq $true) { return }
     # hw.c g_Sm8550GpuOppHz / g_Sm8550GpuOppLvl, plus the GMU idle vote.
     $levels = [long[]]@(124800000,220000000,295000000,348000000,401000000,475000000,550000000,615000000,680000000)
     $level = [array]::IndexOf($levels, [long]$gpu.DriverNodeHz) + 1

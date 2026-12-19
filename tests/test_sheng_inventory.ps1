@@ -28,6 +28,10 @@ function Confirm-Field($Rows, $Field, $Expected) {
     if ($found.Count -ne 1 -or $found[0].Value -ne $Expected) { throw "Unexpected value for $Field" }
 }
 $fields = Get-ShengFields $mock
+foreach ($name in @('Qualcomm(R) Adreno(TM) 740', "Adreno$([char]0x2122) 740", 'Adreno 740')) {
+    $mock.GpuMemory.Name = $name
+    Confirm-Field (Get-ShengFields $mock) 'Code Name' 'C510v2 / A7xx Gen 2'
+}
 # An installed SSDT alone must not change the independently reported speeds.
 Confirm-Field $fields 'Sheng CPPC table' $true
 Confirm-Field $fields 'Prime PPM maximum' '2925 MHz'

@@ -1703,7 +1703,7 @@ def main() -> int:
         elif sub in required_subs and not args.allow_partial_dist:
             raise FileNotFoundError(
                 f"Required release payload directory missing: {src_sub}. "
-                "Please extract the full SharkyWoA-sheng release ZIP before running."
+                "Please extract the full Xiaomi Pad 6S Pro release ZIP before running."
             )
     src_gptfix = repo_root / "dist" / "tools" / "WinShengGptFix.exe"
     if not args.allow_partial_dist:

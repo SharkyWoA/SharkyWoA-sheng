@@ -34,7 +34,7 @@ class Signer:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             subprocess.run([
                 "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365",
-                "-sha256", "-subj", "/CN=WinShengTest2026", "-addext", "basicConstraints=CA:FALSE",
+                "-sha256", "-subj", "/CN=ZnCl2-Juenfy", "-addext", "basicConstraints=CA:FALSE",
                 "-addext", "keyUsage=digitalSignature", "-addext", "extendedKeyUsage=codeSigning",
                 "-keyout", self.key, "-out", self.pem,
             ], check=True)
@@ -56,7 +56,7 @@ class Signer:
             signed = Path(tmp) / dst.name
             subprocess.run([
                 self.ossl, "sign", "-certs", self.pem, "-key", self.key, "-h", "sha256",
-                "-n", f"WinSheng {dst.stem}", *(["-time", self.epoch] if self.epoch else []),
+                "-n", f"Xiaomi Pad 6S Pro {dst.stem}", *(["-time", self.epoch] if self.epoch else []),
                 "-in", src, "-out", signed,
             ], check=True)
             signed.replace(dst)

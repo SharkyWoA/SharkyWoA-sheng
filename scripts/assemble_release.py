@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from installer import ensure_fastboot
 from scripts import verify_release_package as verify
 from scripts.build_all_drivers import PEN_FILES, SURFACE_FILES
+from scripts.driver_identity import stage_inf
 from scripts.release_signing import ROOT, Signer
 
 PREFIX = "SharkyWoA-sheng"
@@ -121,7 +122,7 @@ def drivers(args, signer, dist):
         target.mkdir(exist_ok=True)
         src = args.adreno_dir if name == "Adreno740" else args.modular_drivers_dir / name
         inf = "WinShengFpc.inf" if name == "FpcFingerprint" else name + ".inf"
-        shutil.copyfile(src / inf, target / inf)
+        stage_inf(src / inf, target / inf)
         for file in files:
             if name == "FpcFingerprint" and file in FPC_STATIC:
                 continue

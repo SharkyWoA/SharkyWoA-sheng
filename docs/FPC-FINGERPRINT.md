@@ -8,7 +8,7 @@ Install `WinShengFpc` 1.0.50.0 and `ShengKeys` 2.3.0.2 together for Modern Stand
 |---|---|
 | `WinShengFpc.sys` | ARM64 WDM WBDI driver (`ROOT\SHENG_FPC`, Class=Biometric) |
 | `WinShengFpcEngine.dll` | WBF Engine Adapter -> `System32\WinBioPlugins\` |
-| `WinShengFpc.inf` / `.cat` | driver package (test-signed, `CN=WinShengTest2026`) |
+| `WinShengFpc.inf` / `.cat` | driver package (test-signed, `CN=ZnCl2-Juenfy`) |
 | `winsheng_fpc_test.cer` | trusted into ROOT + TrustedPublisher |
 | `install_on_tablet.bat` | manual install (admin) |
 | `create_root_dev.ps1` | SetupAPI device-node creation |

@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.driver_identity import stage_inf
 from scripts.release_signing import KIT, ROOT, Signer, tool
 from scripts import verify_release_package as verify
 
@@ -204,7 +205,7 @@ def main():
             target = dist / "drivers" / package
             target.mkdir(parents=True, exist_ok=True)
             inf = (src / "kmd" if name == "QcomIris" else src) / f"{name}.inf"
-            shutil.copyfile(inf, target / inf.name)
+            stage_inf(inf, target / inf.name)
             for pe in binaries:
                 stage(pe, target / pe.name)
             if signer:
@@ -218,7 +219,7 @@ def main():
         # no project .sys binary. The INF is checked in under drivers/AndroidUsb.
         adb_dir = dist / "drivers" / "AndroidUsb"
         adb_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / "drivers/AndroidUsb/AndroidUsb.inf", adb_dir / "AndroidUsb.inf")
+        stage_inf(ROOT / "drivers/AndroidUsb/AndroidUsb.inf", adb_dir / "AndroidUsb.inf")
 
         if signer:
             signer.catalog(adb_dir)

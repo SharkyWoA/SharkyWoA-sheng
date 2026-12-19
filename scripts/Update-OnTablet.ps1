@@ -107,7 +107,7 @@ $srcCompat  = Join-Path $distDir 'compat'
 $srcScripts = Join-Path $PackageRoot 'scripts'
 
 if (-not (Test-Path -LiteralPath $srcDrivers)) {
-    Write-Host "[ERROR] Missing '$srcDrivers'. Please extract the full SharkyWoA-sheng release ZIP before running." -ForegroundColor Red
+    Write-Host "[ERROR] Missing '$srcDrivers'. Please extract the full Xiaomi Pad 6S Pro release ZIP before running." -ForegroundColor Red
     Pause-IfInteractive
     exit 1
 }
@@ -161,7 +161,7 @@ try {
     if (-not $createdNew) {
         try {
             if (-not $updateMutex.WaitOne(0)) {
-                Write-Host "[ERROR] Another SharkyWoA-sheng updater instance is already running. Wait for it to finish before retrying." -ForegroundColor Red
+                Write-Host "[ERROR] Another Xiaomi Pad 6S Pro updater instance is already running. Wait for it to finish before retrying." -ForegroundColor Red
                 Pause-IfInteractive
                 exit 1618
             }
@@ -227,7 +227,7 @@ $initRc = 0
 
 try {
     Write-Host "========================================================================"
-    Write-Host "  SharkyWoA-sheng Direct On-Tablet Updater (Xiaomi Pad 6S Pro / SM8550)"
+    Write-Host "  Direct On-Tablet Updater (Xiaomi Pad 6S Pro / SM8550)"
     Write-Host "========================================================================"
     Write-Host "Package root : $PackageRoot"
     Write-Host "Log file     : $UpdateLog"
@@ -268,7 +268,7 @@ try {
     }
 
     # 2. Trust signing certificates & ensure test signing is enabled BEFORE pnputil
-    Write-Step "[1/6] Ensuring Test Signing and trusting WinSheng certificates..."
+    Write-Step "[1/6] Ensuring Test Signing and trusting ZnCl2-Juenfy test certificates..."
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
@@ -876,7 +876,7 @@ try {
         $exitCode = 2
     } else {
         Write-Host ""
-        Write-Host "[SUCCESS] SharkyWoA-sheng on-tablet update completed cleanly!" -ForegroundColor Green
+        Write-Host "[SUCCESS] Xiaomi Pad 6S Pro on-tablet update completed cleanly!" -ForegroundColor Green
     }
 } catch {
     Write-Host "[ERROR] Update failed: $($_.Exception.Message)" -ForegroundColor Red
@@ -904,7 +904,7 @@ if ($exitCode -eq 0 -and -not $NoReboot) {
         Write-Host ("  Rebooting in {0}s..." -f $s)
         Start-Sleep -Seconds 1
     }
-    & shutdown.exe /r /t 0 /f /c "SharkyWoA-sheng on-tablet update complete" | Out-Null
+    & shutdown.exe /r /t 0 /f /c "Xiaomi Pad 6S Pro on-tablet update complete" | Out-Null
     exit 0
 }
 
