@@ -19,8 +19,8 @@ class MediaTests(unittest.TestCase):
                             *(str(src / f) for f in sources), '-lm', '-o', str(exe)], check=True)
             subprocess.run([str(exe)], timeout=30, check=True)
 
-    def test_rates(self):
-        self.run_host('QcomAudio', 'tests/test_rates_host.c')
+    def test_pcm(self):
+        self.run_host('QcomAudio', 'tests/test_pcm_host.c')
 
     def test_decimators(self):
         self.run_host('QcomAudio', 'tests/test_mic_hw_host.c', 'src/qcom_mic_hw.c')
