@@ -1,10 +1,10 @@
 # 小米平板 6S Pro 12.4 硬件信息与频率测试
 
-## 12 GB 版共享内存反馈试验
+## 8、12、16 GB 版 CPU 反馈
 
 `a169d18` 实机启动时固件报告安装表成功，但 Windows 在 8 个核心上均记录事件 54，CPU 7 仍为 2925 MHz。此次启动的 `HalAmuInformation` 返回 0，系统未确认 AMU 可用。
 
-`fa060f3` 单独构建 `UEFI-sheng-12gb-feedback-test.img`。它保留 DDR 和 128 MiB SGVR，在显存预留区之前申请 4 KiB 共享页。成功后向 Windows 提供 `SHNGPMU1`，用系统内存描述反馈计数。设备树最高档只用于测试标称值，不修改实际频率或温控。日常版与安装包不启用此功能。
+`fa060f3` 单独构建 `UEFI-sheng-12gb-feedback-test.img`。它保留 DDR 和 128 MiB SGVR，在显存预留区之前申请 4 KiB 共享页。成功后向 Windows 提供 `SHNGPMU1`，用系统内存描述反馈计数。设备树最高档只用于测试标称值，不修改实际频率或温控。从 v1.9.3.1 起，安装包的三套固件都包含该接口。8 GB 使用 `0x93FFFF000`，12 和 16 GB 使用 `0xA3FFFF000`。安装器自动预装 QcomCpuPerf 0.1.3.0。早期 12 GB 实验版已显示 3.19 GHz，8 GB 和 16 GB 未实机验证。
 
 重启后运行 `./scripts/Get-ShengHardware.ps1 -Json -IncludeCppcBootLog`，查看 `CpuFrequency` 下的 `FeedbackDevicePresent` 和 `FeedbackProblemCode`。前者表示当前能否枚举 `ACPI\SHNG0010`，后者为 28 时表示尚未安装驱动。空值表示无法确定或没有对应设备。设备枚举成功不能证明 Windows 已启用 CPPC。还需检查事件 54、55 及 `PpmMaxMHz`。驱动完成首次有效采样前，反馈计数保持为零。采样可能增加功耗。刷写此实验版存在启动和休眠风险。
 

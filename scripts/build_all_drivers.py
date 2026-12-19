@@ -43,6 +43,7 @@ DRIVERS = [
 ]
 
 SOURCE_DIRS = {
+    "QcomCpuPerf": "../uefi/UEFI-sheng/Feedback/driver",
     "WinShengGptGuard": "GptGuard",
     "WinShengFpc": "FpcFingerprint",
     "M80pKeys": "NovatekTouch/tools/pen-buttons",
@@ -50,6 +51,7 @@ SOURCE_DIRS = {
     "QcomBt7850": "QcomWcn7850",
 }
 WDK_DRIVERS = {
+    "QcomCpuPerf": (["QcomCpuPerf.c"], "wdfdriverentry"),
     "QcomCamera": (["QcomCamera.c", "camss_core.c"], "ks"),
     "QcomAudio": (["qcom_audio.cpp", "qcom_aud_hw.c", "qcom_mic_hw.c", "qcom_battmgr_mipps.c",
                    "qcom_qrtr_servloc.c", "scm_arm64.S"], "portcls"),
@@ -94,10 +96,21 @@ def wdk_driver(name, src, out, wdk):
              "-DNTDDI_VERSION=0x0A000010", "-DPOOL_ZERO_DOWN_LEVEL_SUPPORT=1"]
     for sub in ("km", "km/crt", "shared"):
         flags += ["-isystem", inc / sub]
+    feedback = name == "QcomCpuPerf"
+    headers_dirs = [inc / sub for sub in ("km", "shared")]
+    entry = "DriverEntry"
+    if feedback:
+        entry = "FxDriverEntry"
+        wdf = wdk / "Include/wdf/kmdf/1.33"
+        headers_dirs.append(wdf)
+        flags += ["-isystem", wdf, "-DKMDF_VERSION_MAJOR=1", "-DKMDF_VERSION_MINOR=33",
+                  "-DWINVER=0x0A00", "-fstack-protector-strong", "-fms-extensions"]
+        wdflib = wdk / "Lib/wdf/kmdf/ARM64/1.33"
+        libs.update({p.stem.lower(): p for p in wdflib.iterdir() if p.suffix.lower() == ".lib"})
     if sys.platform.startswith("linux"):
         overlay = out / "wdk.json"
         headers = [{"type": "file", "name": str(p), "external-contents": str(p)}
-                   for sub in ("km", "shared") for p in (inc / sub).rglob("*") if p.is_file()]
+                   for directory in headers_dirs for p in directory.rglob("*") if p.is_file()]
         overlay.write_text(json.dumps({"version": 0, "case-sensitive": False, "roots": headers}))
         flags += ["-ivfsoverlay", overlay, "-Wno-nonportable-include-path"]
     sources, library = WDK_DRIVERS[name]
@@ -111,13 +124,15 @@ def wdk_driver(name, src, out, wdk):
             opts += ["-Wno-incompatible-pointer-types-discards-qualifiers"]
         elif file.endswith(".S"):
             opts = [TARGET]
-        subprocess.run([os.environ["WIN_CC"], *opts, "-c", src / "src" / file, "-o", obj], check=True)
+        subprocess.run([os.environ["WIN_CC"], *opts, "-c", (src if feedback else src / "src") / file, "-o", obj], check=True)
         objects.append(obj)
     binary = out / f"{name}.sys"
-    subprocess.run([os.environ["WIN_LLD"], "/driver", "/subsystem:native,10.00", "/entry:DriverEntry",
+    libraries = ["ntoskrnl", "hal", library, "libcntpr"]
+    libraries.extend(["wdfldr", "bufferoverflowfastfailk"] if feedback else ["ksguid"])
+    subprocess.run([os.environ["WIN_LLD"], "/driver", "/subsystem:native,10.00", f"/entry:{entry}",
                     "/nodefaultlib", "/dynamicbase", "/fixed:no", "/integritycheck", "/tsaware:no",
                     "/timestamp:0", f"/out:{binary}", *objects,
-                    *(libs[k] for k in ("ntoskrnl", "hal", library, "ksguid", "libcntpr"))], check=True)
+                    *(libs[k] for k in libraries)], check=True)
     return binary
 
 

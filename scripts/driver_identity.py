@@ -20,6 +20,7 @@ LABELS = {
         'QcomAudio.DeviceDesc': 'Qualcomm(R) Aqstic(TM) Audio Adapter Device',
         'QcomAudio.SvcDesc': 'Qualcomm(R) Aqstic(TM) Audio Adapter Driver',
     },
+    'QcomCpuPerf': dict(Manufacturer='Qualcomm', Description='Qualcomm(R) CPU Performance Feedback Device'),
     'QcomCamera': dict(DeviceDesc='Qualcomm(R) Spectra(TM) ISP Camera Platform Device'),
     'QcomIris': dict(Mfg='Qualcomm', DevDesc='Qualcomm(R) Iris Video Codec Device',
                      SvcDesc='Qualcomm(R) Iris Video Codec Driver'),

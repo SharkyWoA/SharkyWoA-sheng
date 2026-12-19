@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import lzma
+import struct
+import zlib
 from email.utils import parsedate_to_datetime
 import os
 from pathlib import Path
@@ -241,6 +244,31 @@ def release_notes(zh, en, checksum):
 """
 
 
+def check_feedback(dist):
+    """Check both single-boot and dual-boot firmware for the paired CPU driver."""
+    for fd_name, img_name in zip(verify.REQUIRED_UEFI_FDS, verify.REQUIRED_UEFI_IMGS):
+        fd = (dist / fd_name).read_bytes()
+        image = (dist / img_name).read_bytes()
+        stream = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        kernel = stream.decompress(image[4096:], 17 * 1024 * 1024)
+        if not stream.eof or not kernel.endswith(fd):
+            raise ValueError(f"{img_name} does not contain {fd_name}")
+        start = fd.index(bytes.fromhex('5d00000001'))
+        decoder = lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=128 * 1024 * 1024)
+        payload = decoder.decompress(fd[start:], max_length=64 * 1024 * 1024)
+        pos = payload.index(b'SHNGPMU1') - 16
+        length = int.from_bytes(payload[pos+4:pos+8], 'little')
+        aml = payload[pos:pos+length]
+        base = 0x93FFFF000 if fd_name == 'SILICIUM_UEFI.fd' else 0xA3FFFF000
+        resource = struct.pack('<5Q', 0, base, base+4095, 0, 4096)
+        if (not decoder.eof or aml[:4] != b'SSDT' or len(aml) != length or sum(aml) % 256
+                or aml.count(b'SHNG0010') != 1 or aml.count(resource) != 1
+                or aml.count(b'_CPC') != 8 or aml.count(b'_PSD') != 8
+                or struct.pack('<BH', 11, 3187) not in aml):
+            raise ValueError(f"Invalid CPU feedback table in {fd_name}")
+        print(f"Verified {img_name} and {fd_name} CPU feedback at {base:#x}")
+
+
 def assemble(args):
     if not re.fullmatch(r"v[0-9][A-Za-z0-9._+-]*", args.tag) or ".." in args.tag or args.tag.endswith("."):
         raise ValueError("Expected a release tag such as v1.9.2")
@@ -263,6 +291,7 @@ def assemble(args):
         if args.uefi_dir:
             for name in UEFI:
                 shutil.copyfile(args.uefi_dir / name, dist / name)
+        check_feedback(dist)
         for name in ("LICENSE", "README.md", "README.en.md", "Update-OnTablet.bat", "components.toml"):
             shutil.copyfile(ROOT / name, root / name)
         for name in ("docs", "installer", "scripts"):

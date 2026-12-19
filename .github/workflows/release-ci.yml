@@ -60,7 +60,7 @@ jobs:
         run: python3 scripts/patch_sm8550perf_turbo.py
       - name: Install Clang and the same ARM64 WDK and SDK as Adreno
         run: bash .github/scripts/install_arm64_kit.sh
-      - name: Cross-compile 15 drivers and five native tools for final signing
+      - name: Cross-compile 16 drivers and five native tools for final signing
         run: |
           python3 scripts/build_all_drivers.py --with-tools --unsigned \
             --wdk-root "$RUNNER_TEMP/wdk/c" --dist-dir "$RUNNER_TEMP/modular"

@@ -8,12 +8,12 @@ Retain the original WINSHENG_SIGN_CERT_PEM and WINSHENG_SIGN_KEY_PEM secrets for
 
 * For an update package without a GitHub Release, dispatch from `ZnCl2-Juenfy/SharkyWoA-sheng` on `main` with `sign_with_fork_certificate` enabled and `publish_release` disabled. The workflow verifies the same certificate pin used for releases and uploads `verified-installer`. The tag input names the files. No Git tag or release is created in this mode.
 * Pushing a `v*` tag builds and signs a draft. Manual dispatch with `publish_release` creates a draft unless `draft` is cleared. Publish a draft from GitHub Releases after reviewing its notes and assets.
-* `base_blobs_tag` selects a trusted installer with a `SharkyWoA-sheng/dist/SHA256SUMS.txt` manifest. Only allowlisted static files are reused. Rebuilt installers enable DDR inventory and SGVR on all three variants. Turning off `rebuild_uefi` also reuses the three images, three FDs and dualboot shim.
+* `base_blobs_tag` selects a trusted installer with a `SharkyWoA-sheng/dist/SHA256SUMS.txt` manifest. Only allowlisted static files are reused. Rebuilt installers enable DDR inventory, SGVR and CPU feedback on all three variants. Keep `rebuild_uefi` enabled for v1.9.3.1. Disabling it requires a base with CPU feedback and reuses the three images, three FDs and dualboot shim.
 * The workflow uses the checked-in submodule revisions. The upstream UEFI recipe clones the moving `sheng` branch. Identical assembly inputs, certificate, source revision and toolchain produce a deterministic archive. Independent source builds may differ.
 
 ## Local checks
 
-Use a recursive checkout with Python 3.9+, PyYAML for workflow tests, tomli on Python 3.9 and 3.10, OpenSSL, osslsigncode and LLVM (Clang, lld-link and llvm-dlltool). Camera and Audio also require the merged Windows SDK and ARM64 WDK tree. Set `WDK_ROOT` to its `c` directory containing `Include` and `Lib`. The macOS default is `~/.winsheng_wdk/c`. The Ubuntu runner provisions the NuGet packages in `.github/scripts/install_arm64_kit.sh`.
+Use a recursive checkout with Python 3.9+, PyYAML for workflow tests, tomli on Python 3.9 and 3.10, OpenSSL, osslsigncode and LLVM (Clang, lld-link and llvm-dlltool). Camera, Audio and QcomCpuPerf require the merged Windows SDK and ARM64 WDK tree. Set `WDK_ROOT` to its `c` directory containing `Include` and `Lib`. The macOS default is `~/.winsheng_wdk/c`. The Ubuntu runner provisions the NuGet packages in `.github/scripts/install_arm64_kit.sh`.
 
 ```sh
 python3 -m unittest discover -s tests
