@@ -1,5 +1,8 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
+set "ERRORLEVEL="
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 title WinSheng One-Click Windows 11 26H2 ARM64 Installer (Xiaomi Pad 6S Pro)
 
 set "BAT_SELF=%~f0"
@@ -18,6 +21,10 @@ set "DEFAULT_WIN11_ISO_BYTES=7299147776"
 set "DEFAULT_WIN11_ISO_NAME=Win11_ARM64_en-US.iso"
 
 set "ACTION="
+set "ACTION_FROM_CLI=0"
+set "ACTION_CONFLICT="
+set "INSTALL_ONLY_USED="
+set "RESTORE_ONLY_USED="
 set "RAM_GB="
 set "MODE="
 set "WIN_GB="
@@ -29,100 +36,196 @@ set "PASS_SPECIFIED=0"
 set "ISO_PATH="
 set "AUTO_DOWNLOAD_ISO=0"
 set "FLASH_UEFI="
+set "BOOT_RESTORE="
+set "STOCK_BOOT="
+set "BACKUP_GPT="
 set "WIM_INDEX="
 set "NON_INTERACTIVE=0"
 set "DRY_RUN=0"
+set "CONFIRM_SINGLE_BOOT=0"
+set "CONFIRM_LEGACY_SLOT=0"
+set "FASTBOOT_EXE="
 set "WS_ELEVATED=0"
+set "WS_ELEV_EXTRA="
 
 :parse_args
-if "%~1"=="" goto :args_done
+if "%~1"=="" if "%1"=="" goto :args_done
+if "%~1"=="" (
+    echo [ERROR] Unexpected empty argument in command line.
+    goto :usage_err
+)
 if /i "%~1"=="-h" goto :usage
 if /i "%~1"=="--help" goto :usage
 if /i "%~1"=="--release-dir" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "RELEASE_DIR=%~2"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--action" (
-    set "ACTION=%~2"
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
+    call :set_action_cli "%~2"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--update-drivers" (
-    set "ACTION=update-drivers"
+    call :set_action_cli "update-drivers"
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--restore-android" (
+    call :set_action_cli "restore-android"
     shift
     goto :parse_args
 )
 if /i "%~1"=="--ram" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "RAM_GB=%~2"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--mode" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "MODE=%~2"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--win-gb" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "WIN_GB=%~2"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--repartition" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "REPARTITION=%~2"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--wipe-userdata" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "WIPE_USERDATA=%~2"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--user" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "WIN_USER=%~2"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--pass" (
+    if "%2"=="" (
+        echo [ERROR] Missing value for option "--pass" ^(pass "" for empty password^).
+        goto :usage_err
+    )
+    call :check_pass_val "%~2"
+    if errorlevel 1 goto :usage_err
     set "WIN_PASS=%~2"
     set "PASS_SPECIFIED=1"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--iso" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "ISO_PATH=%~2"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--download-iso" (
     set "AUTO_DOWNLOAD_ISO=1"
+    set "INSTALL_ONLY_USED=1"
     shift
     goto :parse_args
 )
 if /i "%~1"=="--index" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "WIM_INDEX=%~2"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--uefi" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "UEFI_IMG_OVERRIDE=%~2"
+    set "INSTALL_ONLY_USED=1"
     shift
     shift
     goto :parse_args
 )
 if /i "%~1"=="--flash-uefi" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
     set "FLASH_UEFI=%~2"
+    set "INSTALL_ONLY_USED=1"
+    shift
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--confirm-single-boot" (
+    set "CONFIRM_SINGLE_BOOT=1"
+    set "INSTALL_ONLY_USED=1"
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--confirm-legacy-slot" (
+    set "CONFIRM_LEGACY_SLOT=1"
+    set "INSTALL_ONLY_USED=1"
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--boot-restore" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
+    set "BOOT_RESTORE=%~2"
+    set "RESTORE_ONLY_USED=1"
+    shift
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--stock-boot" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
+    set "STOCK_BOOT=%~2"
+    set "RESTORE_ONLY_USED=1"
+    shift
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--backup-gpt" (
+    call :require_opt_val "%~1" "%~2"
+    if errorlevel 1 goto :usage_err
+    set "BACKUP_GPT=%~2"
+    set "RESTORE_ONLY_USED=1"
     shift
     shift
     goto :parse_args
@@ -154,23 +257,29 @@ goto :usage_err
 :usage
 echo Usage: install.bat [options]
 echo   --release-dir ^<dir^>       Path to extracted SharkyWoA-sheng folder
-echo   --action install^|update-drivers
-echo                             Action: fresh install or update all drivers + UEFI ^(default: interactive prompt^)
+echo   --action install^|update-drivers^|restore-android
+echo                             Action: fresh install, update all drivers + UEFI, or restore stock single-boot Android
 echo   --update-drivers          Shorthand for --action update-drivers ^(update all drivers + UEFI^)
+echo   --restore-android         Shorthand for --action restore-android ^(remove Dual-Boot Windows ^& restore stock Android GPT^)
 echo   --ram 8^|12^|16             Tablet RAM variant ^(selects UEFI memory map, default: interactive prompt^)
 echo   --mode dual^|single        Layout mode ^(default: interactive prompt^)
 echo   --win-gb ^<GB^>             Windows partition size in GB for dual-boot fresh install ^(min 32, default 64^)
-echo   --repartition yes^|no      Resize userdata in dual-boot fresh install ^(default: yes^)
-echo   --wipe-userdata yes^|no    Erase Android userdata+metadata after shrinking GPT ^(default: no^)
+echo   --repartition yes^|no      Resize userdata in dual-boot fresh install ^(default: yes; erases Android userdata+metadata^)
+echo   --wipe-userdata yes^|no    Erase Android userdata+metadata ^(fresh dual-boot repartition requires yes; restore-android defaults to no^)
 echo   --user ^<username^>         Windows local administrator username ^(default: sheng^)
 echo   --pass ^<password^>         Windows password ^(empty allowed for auto-logon^)
 echo   --iso ^<path\to\win11.iso^> Path to local Windows 11 ARM64 ISO
 echo   --download-iso            Auto-download official en-US Windows 11 ARM64 ISO from Microsoft CDN
 echo   --index ^<N^>               WIM/ESD edition index for fresh install ^(default: auto-detect Pro / IoT Enterprise LTSC^)
 echo   --uefi ^<path\to\uefi.img^> Override UEFI image ^(default: selected dist\UEFI-sheng image^)
-echo   --flash-uefi dualboot^|auto^|legacy-slot^|no  dualboot=single-slot multi-OS ^(alias: yes^), auto=in-place update, legacy-slot=2-slot, no=temp boot
+echo   --flash-uefi dualboot^|auto^|legacy-slot^|no  dualboot=single-slot multi-OS ^(alias: yes^), auto=in-place update, legacy-slot=fresh install only, no=temp boot
+echo   --confirm-single-boot     Non-interactive confirmation that erasing 'super' ^& 'rescue' in --mode single is intended
+echo   --confirm-legacy-slot     Non-interactive confirmation that active boot slot is Stock HyperOS before --flash-uefi legacy-slot
+echo   --boot-restore keep^|switch-slot^|flash     Boot action for --restore-android: keep, switch-slot ^(legacy 2-slot^), or flash stock boot.img
+echo   --stock-boot ^<boot.img^>   Genuine stock HyperOS boot.img for --restore-android ^(implies --boot-restore flash^)
+echo   --backup-gpt ^<gpt.bin^>    Optional original 45,056-byte stock gpt_both0.bin backup for --restore-android
 echo   --non-interactive         Do not prompt or pause ^(use CLI flags / defaults^)
-echo   --dry-run                 Generate payload and winstage.img only; do not touch tablet
+echo   --dry-run                 Generate/verify payload or GPT only; do not touch tablet
 exit /b 0
 
 :usage_err
@@ -184,41 +293,79 @@ echo   Windows Host Edition ^(Synced with install.sh^)
 echo ========================================================================
 echo.
 
+if defined ACTION_CONFLICT (
+    echo [ERROR] Conflicting actions specified: %ACTION_CONFLICT%
+    call :maybe_pause
+    exit /b 1
+)
+
 REM --- 0. Smart on-tablet detection: offer zero-PC direct Update-OnTablet.bat when run ON the ARM64 tablet ---
-if "%NON_INTERACTIVE%"=="0" if "%DRY_RUN%"=="0" if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
+set "HANDOFF_DONE=0"
+set "HANDOFF_RC=0"
+if /i not "%ACTION%"=="restore-android" if "%NON_INTERACTIVE%"=="0" if "%DRY_RUN%"=="0" if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
     if exist "%SCRIPT_DIR%..\Update-OnTablet.bat" (
-        if exist "C:\WinSheng" (
-            echo [INFO] Detected that you are running directly ON the ARM64 Xiaomi Pad 6S Pro tablet!
-            echo        You do NOT need a PC, Python, USB cable, or Fastboot to update drivers/tools/UEFI.
-            echo.
-            set "TABLET_HANDOFF="
-            set /p "TABLET_HANDOFF=Run Direct On-Tablet Updater (Update-OnTablet.bat) now? [Y/n]: "
-            if /i not "%TABLET_HANDOFF%"=="n" if /i not "%TABLET_HANDOFF%"=="no" (
-                call "%SCRIPT_DIR%..\Update-OnTablet.bat"
-                exit /b %ERRORLEVEL%
-            )
-            echo.
-        )
+        if exist "C:\WinSheng" call :offer_tablet_handoff
     )
 )
+if "%HANDOFF_DONE%"=="1" exit /b %HANDOFF_RC%
 
 REM --- 1. Discover Python 3.9+ executable (avoid Microsoft Store stub) ---
 set "PYTHON_EXE="
 set "PYTHON_ARG="
 call :find_python
 if not defined PYTHON_EXE (
-    echo [ERROR] Python 3.9+ is required to generate WinSheng payload and 4K FAT32 staging image.
+    echo [ERROR] Python 3.9+ is required to generate WinSheng payload and GPT images.
     echo         Install Python 3 from https://www.python.org/downloads/ and re-run.
     call :maybe_pause
     exit /b 1
 )
 echo [OK] Using Python: "%PYTHON_EXE%" %PYTHON_ARG%
 
-REM --- 2. Locate & validate SharkyWoA release package directory layout ---
+REM --- 1b. Select & validate operation FIRST (so release discovery matches action and restore-android skips UAC/ISO) ---
+if "%NON_INTERACTIVE%"=="0" (
+    if not defined ACTION (
+        echo.
+        echo Select operation:
+        echo   1^) Fresh Install            ^(Install Windows 11 26H2 ARM64 + all signed SM8550 drivers ^& UMDs^)
+        echo   2^) Update All Drivers + UEFI ^(Keep existing Windows 11 ^& personal data, update drivers/UMDs/firmware + in-place UEFI^)
+        echo   3^) Restore Stock Android    ^(Remove Dual-Boot Windows partitions ^& restore full-disk Android userdata; no ISO/UAC needed^)
+        set "ACTION_CHOICE="
+        set /p "ACTION_CHOICE=Enter choice [1/2/3] (default 1): "
+        call :resolve_action_choice
+        if errorlevel 1 (
+            call :maybe_pause
+            exit /b 1
+        )
+    )
+)
+if not defined ACTION set "ACTION=install"
+if /i "%ACTION%"=="restore-android" (
+    set "ACTION=restore-android"
+) else if /i "%ACTION%"=="update-drivers" (
+    set "ACTION=update-drivers"
+) else if /i "%ACTION%"=="install" (
+    set "ACTION=install"
+) else (
+    echo [ERROR] Invalid --action "%ACTION%". Expected "install", "update-drivers", or "restore-android".
+    call :maybe_pause
+    exit /b 1
+)
+if "%ACTION%"=="restore-android" if defined INSTALL_ONLY_USED (
+    echo [ERROR] Install/update-only options cannot be combined with --action restore-android.
+    call :maybe_pause
+    exit /b 1
+)
+if not "%ACTION%"=="restore-android" if defined RESTORE_ONLY_USED (
+    echo [ERROR] Restore-only options ^(--boot-restore/--stock-boot/--backup-gpt^) require --action restore-android.
+    call :maybe_pause
+    exit /b 1
+)
+
+REM --- 2. Locate & validate SharkyWoA release package directory layout compatible with selected ACTION ---
 set "REPO_ROOT="
 set "INSTALLER_DIR="
 call :resolve_release_layout
-if errorlevel 1 (
+if not "%ERRORLEVEL%"=="0" (
     call :maybe_pause
     exit /b 1
 )
@@ -229,6 +376,9 @@ if defined WORK_DIR_OVERRIDE (
 )
 echo [OK] Release root : "%REPO_ROOT%"
 echo [OK] Installer dir: "%INSTALLER_DIR%"
+
+if "%ACTION%"=="restore-android" goto :do_restore_android
+
 if not exist "%REPO_ROOT%\scripts\FixWcn7850PciePm.ps1" (
     echo [WARN] scripts\FixWcn7850PciePm.ps1 not found under "%REPO_ROOT%" ^(are you on an older release?^).
 )
@@ -254,6 +404,7 @@ if "%USE_WIMLIB%"=="1" (
             call :maybe_pause
             exit /b 1
         )
+        if "%ACTION_FROM_CLI%"=="0" set "WS_ELEV_EXTRA=--action %ACTION%"
         echo [INFO] Requesting Administrator privileges ^(UAC^) for Windows Mount-DiskImage / DISM...
         call :elevate_uac
         if errorlevel 1 (
@@ -275,6 +426,12 @@ set "HAS_PAYLOAD_NONINT=0"
 findstr /i /c:"--non-interactive" "%INSTALLER_DIR%\generate_payload.py" >nul 2>&1
 if not errorlevel 1 set "HAS_PAYLOAD_NONINT=1"
 
+if "%ACTION%"=="update-drivers" if "%HAS_PAYLOAD_ACTION%"=="0" (
+    echo [ERROR] --update-drivers is not supported by this generate_payload.py!
+    call :maybe_pause
+    exit /b 1
+)
+
 REM --- 3. Interactive prompts (matching install.sh order, skipped if --non-interactive) ---
 if "%NON_INTERACTIVE%"=="0" (
     if not defined ISO_PATH if "%AUTO_DOWNLOAD_ISO%"=="0" (
@@ -293,36 +450,6 @@ if "%NON_INTERACTIVE%"=="0" (
             exit /b 1
         )
     )
-
-    if not defined ACTION (
-        echo.
-        echo Select operation:
-        echo   1^) Fresh Install            ^(Install Windows 11 26H2 ARM64 + all signed SM8550 drivers ^& UMDs^)
-        echo   2^) Update All Drivers + UEFI ^(Keep existing Windows 11 ^& personal data, update drivers/UMDs/firmware + in-place UEFI^)
-        set "ACTION_CHOICE="
-        set /p "ACTION_CHOICE=Enter choice [1/2] (default 1): "
-        call :resolve_action_choice
-        if errorlevel 1 (
-            call :maybe_pause
-            exit /b 1
-        )
-    )
-)
-if not defined ACTION set "ACTION=install"
-if /i not "%ACTION%"=="install" if /i not "%ACTION%"=="update-drivers" (
-    echo [ERROR] Invalid --action "%ACTION%". Expected "install" or "update-drivers".
-    call :maybe_pause
-    exit /b 1
-)
-if /i "%ACTION%"=="update-drivers" (
-    set "ACTION=update-drivers"
-    if "%HAS_PAYLOAD_ACTION%"=="0" (
-        echo [ERROR] --update-drivers is not supported by this generate_payload.py!
-        call :maybe_pause
-        exit /b 1
-    )
-) else (
-    set "ACTION=install"
 )
 
 if "%NON_INTERACTIVE%"=="0" (
@@ -378,8 +505,8 @@ if "%NON_INTERACTIVE%"=="0" (
             echo   2^) Single-Boot ^(rescue + super + userdata^)
         ) else (
             echo Select installation mode:
-            echo   1^) Dual-Boot  ^(Keep Android ^& shrink userdata for Windows^)
-            echo   2^) Single-Boot ^(Full-disk Windows 11 on userdata^)
+            echo   1^) Dual-Boot  ^(Keep HyperOS Android + Windows 11; fresh repartition erases Android userdata^)
+            echo   2^) Single-Boot ^(Full-disk Windows 11 on userdata; ERASES HyperOS Android 'super' ^& 'rescue'^)
         )
         set "MODE_CHOICE="
         set /p "MODE_CHOICE=Enter choice [1/2] (default 1): "
@@ -427,14 +554,29 @@ if "%MODE%"=="dual" if not defined REPARTITION (
 if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" if not defined WIN_GB (
     set /p "WIN_GB=Enter Windows partition size in GB (min 32, default 64): "
 )
-if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" if not defined WIPE_USERDATA (
+if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" (
+    set "WS_PROMPT_WIPE=0"
+    if not defined WIPE_USERDATA set "WS_PROMPT_WIPE=1"
+    if /i "%WIPE_USERDATA%"=="yes" set "WS_PROMPT_WIPE=1"
+)
+if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" if "%WS_PROMPT_WIPE%"=="1" (
+    echo.
+    echo [WARNING] Fresh Dual-Boot repartition shrinks LUN 0 'userdata' without resizing Android's filesystem.
+    echo           To prevent Android F2FS corruption, shrunk 'userdata' + 'metadata' MUST be erased
+    echo           ^(HyperOS system 'super' is preserved; Android will boot fresh with the new size^).
     set "WIPE_IN="
-    set /p "WIPE_IN=Erase shrunk Android userdata + metadata? [y/N] (default N; enter Y if returning from single-boot): "
+    set /p "WIPE_IN=Confirm erasing Android userdata + metadata for fresh repartition? [y/N]: "
     call :resolve_wipe_choice
     if errorlevel 1 (
         call :maybe_pause
         exit /b 1
     )
+)
+if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" if /i "%WIPE_USERDATA%"=="no" (
+    echo [ABORT] Fresh Dual-Boot repartition cancelled. Device was NOT modified.
+    echo         If Dual-Boot partitions already exist, re-run and choose N for repartition ^(--repartition no^).
+    call :maybe_pause
+    exit /b 1
 )
 if not defined WIN_USER (
     set /p "WIN_USER=Enter Windows username (default sheng): "
@@ -450,14 +592,13 @@ if not defined FLASH_UEFI (
         echo   1^) Auto in-place update ^(default: WinPE auto-detects Single-Slot Dualboot or legacy UEFI and updates in-place, NEVER overwrites HyperOS^)
         echo   2^) Install or migrate from legacy 2-slot to Single-Slot Multi-OS Sharky Boot Menu ^(patches HyperOS slot in-place; auto-switches from legacy 2-slot^)
         echo   3^) Temporary fastboot boot only ^(do not modify any boot partition^)
-        echo   4^) Legacy 2-slot flash inactive boot slot ^& set active
         set "FLASH_UEFI_CHOICE="
-        set /p "FLASH_UEFI_CHOICE=Enter choice [1/2/3/4] (default 1): "
+        set /p "FLASH_UEFI_CHOICE=Enter choice [1/2/3] (default 1): "
     ) else (
         echo Select UEFI boot method:
         echo   1^) Single-Slot Multi-OS Sharky Boot Menu ^(recommended: patches active HyperOS boot slot in-place, supports Windows/HyperOS/Linux/Fastboot^)
         echo   2^) Temporary fastboot boot only ^(does not modify boot_a/boot_b^)
-        echo   3^) Legacy 2-slot ^(flash UEFI to inactive boot slot ^& set active^)
+        echo   3^) Legacy 2-slot ^(fresh install only; requires active slot to be Stock HyperOS^)
         set "FLASH_UEFI_CHOICE="
         set /p "FLASH_UEFI_CHOICE=Enter choice [1/2/3] (default 1): "
     )
@@ -470,6 +611,23 @@ if not defined FLASH_UEFI (
 :after_prompts
 
 if "%ACTION%"=="update-drivers" (
+    if defined REPARTITION (
+        echo [ERROR] --repartition cannot be used with --action update-drivers.
+        call :maybe_pause
+        exit /b 1
+    )
+    if defined WIPE_USERDATA (
+        echo [ERROR] --wipe-userdata cannot be used with --action update-drivers.
+        call :maybe_pause
+        exit /b 1
+    )
+    set "REPARTITION=no"
+) else if "%MODE%"=="single" (
+    if defined REPARTITION (
+        echo [ERROR] --repartition cannot be used with --mode single.
+        call :maybe_pause
+        exit /b 1
+    )
     set "REPARTITION=no"
 ) else (
     if not defined REPARTITION set "REPARTITION=yes"
@@ -479,9 +637,33 @@ if /i not "%REPARTITION%"=="yes" if /i not "%REPARTITION%"=="no" (
     call :maybe_pause
     exit /b 1
 )
-if not defined WIPE_USERDATA set "WIPE_USERDATA=no"
+if /i "%REPARTITION%"=="yes" set "REPARTITION=yes"
+if /i "%REPARTITION%"=="no" set "REPARTITION=no"
+
+if not "%ACTION%"=="install" goto :wipe_not_fresh_repart
+if not "%MODE%"=="dual" goto :wipe_not_fresh_repart
+if not "%REPARTITION%"=="yes" goto :wipe_not_fresh_repart
+if not defined WIPE_USERDATA set "WIPE_USERDATA=yes"
+goto :wipe_validate
+:wipe_not_fresh_repart
+if defined WIPE_USERDATA (
+    echo [ERROR] --wipe-userdata is only valid for fresh Dual-Boot repartition ^(--action install --mode dual --repartition yes^) or --restore-android.
+    call :maybe_pause
+    exit /b 1
+)
+set "WIPE_USERDATA=no"
+:wipe_validate
 if /i not "%WIPE_USERDATA%"=="yes" if /i not "%WIPE_USERDATA%"=="no" (
     echo [ERROR] Invalid --wipe-userdata value "%WIPE_USERDATA%". Expected "yes" or "no".
+    call :maybe_pause
+    exit /b 1
+)
+if /i "%WIPE_USERDATA%"=="yes" set "WIPE_USERDATA=yes"
+if /i "%WIPE_USERDATA%"=="no" set "WIPE_USERDATA=no"
+if "%ACTION%"=="install" if "%MODE%"=="dual" if "%REPARTITION%"=="yes" if "%WIPE_USERDATA%"=="no" (
+    echo [ERROR] Fresh Dual-Boot repartition shrinks the GPT userdata entry without resizing Android's filesystem;
+    echo         '--wipe-userdata no' would corrupt an existing Android filesystem when Windows partitions are written into its tail.
+    echo         Use '--wipe-userdata yes' ^(default for fresh repartition^), or '--repartition no' to reinstall on an existing Dual-Boot layout without wiping Android userdata.
     call :maybe_pause
     exit /b 1
 )
@@ -503,6 +685,33 @@ if /i "%FLASH_UEFI%"=="dualboot" set "FLASH_UEFI=dualboot"
 if /i "%FLASH_UEFI%"=="legacy-slot" set "FLASH_UEFI=legacy-slot"
 if /i "%FLASH_UEFI%"=="no" set "FLASH_UEFI=no"
 if "%ACTION%"=="install" if "%FLASH_UEFI%"=="auto" set "FLASH_UEFI=no"
+if "%FLASH_UEFI%"=="legacy-slot" (
+    if "%ACTION%"=="update-drivers" (
+        echo [ERROR] --flash-uefi legacy-slot is disabled for update-drivers because Fastboot cannot inspect boot_a/boot_b and would overwrite HyperOS if UEFI is already active.
+        echo         Use '--flash-uefi auto' or '--flash-uefi dualboot' instead.
+        call :maybe_pause
+        exit /b 1
+    )
+    if "%MODE%"=="dual" if "%REPARTITION%"=="no" (
+        echo [ERROR] --flash-uefi legacy-slot is disabled for existing Dual-Boot installs ^(--repartition no^) because Fastboot cannot inspect boot_a/boot_b.
+        echo         Use '--flash-uefi auto' or '--flash-uefi dualboot' instead.
+        call :maybe_pause
+        exit /b 1
+    )
+    if "%DRY_RUN%"=="0" if "%NON_INTERACTIVE%"=="1" if not "%CONFIRM_LEGACY_SLOT%"=="1" (
+        echo [ERROR] --flash-uefi legacy-slot in --non-interactive mode requires --confirm-legacy-slot.
+        echo         Fastboot cannot inspect boot_a/boot_b; prefer '--flash-uefi dualboot'.
+        call :maybe_pause
+        exit /b 1
+    )
+)
+if "%MODE%"=="single" if "%DRY_RUN%"=="0" if "%NON_INTERACTIVE%"=="1" if not "%CONFIRM_SINGLE_BOOT%"=="1" (
+    echo [ERROR] --mode single in --non-interactive mode requires --confirm-single-boot.
+    echo         Single-Boot Windows shares the exact same 29-partition GPT as Stock Android; Fastboot cannot tell them apart,
+    echo         and continuing WILL ERASE 'super' and 'rescue' ^(destroying HyperOS Android if present^).
+    call :maybe_pause
+    exit /b 1
+)
 if "%FLASH_UEFI%"=="dualboot" (
     if not exist "%DUALBOOT_SHIM%" (
         echo [ERROR] Single-slot Dualboot requires "%DUALBOOT_SHIM%"!
@@ -543,6 +752,11 @@ if defined WIM_INDEX (
 if not exist "%WORK_DIR%" mkdir "%WORK_DIR%"
 
 REM Handle --download-iso (matches install.sh download_official_iso)
+if "%AUTO_DOWNLOAD_ISO%"=="1" if defined ISO_PATH (
+    echo [ERROR] Cannot combine --iso and --download-iso; choose only one ISO source.
+    call :maybe_pause
+    exit /b 1
+)
 if "%AUTO_DOWNLOAD_ISO%"=="1" if not defined ISO_PATH (
     if "%DRY_RUN%"=="1" (
         echo [DRY-RUN] Would auto-download official en-US ISO from Microsoft CDN to "%WORK_DIR%\%DEFAULT_WIN11_ISO_NAME%"
@@ -575,9 +789,8 @@ if "%DRY_RUN%"=="0" (
         call :maybe_pause
         exit /b 1
     )
-    fastboot --version >nul 2>&1
+    call :ensure_fastboot
     if errorlevel 1 (
-        echo [ERROR] fastboot.exe not found in PATH! Install Android Platform Tools.
         call :maybe_pause
         exit /b 1
     )
@@ -672,26 +885,48 @@ REM --- Step 2/5: Generate WinPE scripts, optional unattend.xml, and driver/firm
 echo [2/5] Generating WinPE scripts and driver/firmware bundle ^(action=%ACTION%^)...
 set "GEN_NONINT_ARG="
 if "%NON_INTERACTIVE%"=="1" if "%HAS_PAYLOAD_NONINT%"=="1" set "GEN_NONINT_ARG=--non-interactive"
-set "GEN_DUALBOOT_ARGS=--flash-uefi %FLASH_UEFI%"
+set "GEN_USE_IMG=0"
+set "GEN_USE_DB=0"
 if "%FLASH_UEFI%"=="dualboot" goto :set_gen_dualboot
 if "%FLASH_UEFI%"=="auto" goto :set_gen_auto
 goto :run_gen_payload
 :set_gen_dualboot
 if not exist "%DUALBOOT_SHIM%" goto :run_gen_payload
 if not exist "%UEFI_FD%" goto :run_gen_payload
-if exist "%UEFI_IMG%" set "GEN_DUALBOOT_ARGS=--flash-uefi dualboot --uefi-img "%UEFI_IMG%" --dualboot-shim "%DUALBOOT_SHIM%" --uefi-fd "%UEFI_FD%""
-if not exist "%UEFI_IMG%" set "GEN_DUALBOOT_ARGS=--flash-uefi dualboot --dualboot-shim "%DUALBOOT_SHIM%" --uefi-fd "%UEFI_FD%""
+set "GEN_USE_DB=1"
+if exist "%UEFI_IMG%" set "GEN_USE_IMG=1"
 goto :run_gen_payload
 :set_gen_auto
-if exist "%UEFI_IMG%" set "GEN_DUALBOOT_ARGS=--flash-uefi auto --uefi-img "%UEFI_IMG%""
-if exist "%UEFI_IMG%" if exist "%DUALBOOT_SHIM%" if exist "%UEFI_FD%" set "GEN_DUALBOOT_ARGS=--flash-uefi auto --uefi-img "%UEFI_IMG%" --dualboot-shim "%DUALBOOT_SHIM%" --uefi-fd "%UEFI_FD%""
+if exist "%UEFI_IMG%" set "GEN_USE_IMG=1"
+if exist "%UEFI_IMG%" if exist "%DUALBOOT_SHIM%" if exist "%UEFI_FD%" set "GEN_USE_DB=1"
 :run_gen_payload
-if "%HAS_PAYLOAD_ACTION%"=="1" (
-    "%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\generate_payload.py" --action "%ACTION%" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --index %EFFECTIVE_INDEX% %GEN_NONINT_ARG% %GEN_DUALBOOT_ARGS% --out "%PAYLOAD_DIR%" --skip-iso
-) else (
-    "%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\generate_payload.py" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --index %EFFECTIVE_INDEX% --out "%PAYLOAD_DIR%" --skip-iso
-)
-if errorlevel 1 (
+if not "%HAS_PAYLOAD_ACTION%"=="1" goto :gen_payload_legacy
+if "%GEN_USE_IMG%"=="1" if "%GEN_USE_DB%"=="1" goto :gen_payload_img_db
+if "%GEN_USE_DB%"=="1" goto :gen_payload_db
+if "%GEN_USE_IMG%"=="1" goto :gen_payload_img
+goto :gen_payload_plain
+
+:gen_payload_legacy
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\generate_payload.py" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --index %EFFECTIVE_INDEX% --out "%PAYLOAD_DIR%" --skip-iso
+goto :after_gen_payload
+
+:gen_payload_img_db
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\generate_payload.py" --action "%ACTION%" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --index %EFFECTIVE_INDEX% %GEN_NONINT_ARG% --flash-uefi "%FLASH_UEFI%" --uefi-img "%UEFI_IMG%" --dualboot-shim "%DUALBOOT_SHIM%" --uefi-fd "%UEFI_FD%" --out "%PAYLOAD_DIR%" --skip-iso
+goto :after_gen_payload
+
+:gen_payload_db
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\generate_payload.py" --action "%ACTION%" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --index %EFFECTIVE_INDEX% %GEN_NONINT_ARG% --flash-uefi "%FLASH_UEFI%" --dualboot-shim "%DUALBOOT_SHIM%" --uefi-fd "%UEFI_FD%" --out "%PAYLOAD_DIR%" --skip-iso
+goto :after_gen_payload
+
+:gen_payload_img
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\generate_payload.py" --action "%ACTION%" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --index %EFFECTIVE_INDEX% %GEN_NONINT_ARG% --flash-uefi "%FLASH_UEFI%" --uefi-img "%UEFI_IMG%" --out "%PAYLOAD_DIR%" --skip-iso
+goto :after_gen_payload
+
+:gen_payload_plain
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\generate_payload.py" --action "%ACTION%" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --index %EFFECTIVE_INDEX% %GEN_NONINT_ARG% --flash-uefi "%FLASH_UEFI%" --out "%PAYLOAD_DIR%" --skip-iso
+
+:after_gen_payload
+if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] Payload generation failed!
     goto :fail
 )
@@ -750,72 +985,73 @@ if "%DRY_RUN%"=="1" (
 )
 
 REM --- Step 5/5: Strict Fastboot device safety checks, repartition, stage flash, optional slot UEFI flash, and boot ---
-echo [5/5] Waiting for a SINGLE Xiaomi Pad 6S Pro ^(sheng^) in Fastboot mode...
+echo [5/5] Waiting for a SINGLE Xiaomi Pad 6S Pro ^(sheng^) in ABL Fastboot mode...
 set "SERIAL="
-call :wait_fastboot
-if errorlevel 1 goto :fail
-echo [OK] Detected single fastboot device: %SERIAL%
+call :wait_and_verify_fastboot
+if not "%ERRORLEVEL%"=="0" goto :fail
+echo [OK] Verified single fastboot device: serial=%SERIAL% ^(product=sheng, unlocked=yes^)
 
-call :verify_fastboot_device
-if errorlevel 1 goto :fail
-
-if "%ACTION%"=="install" if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" (
-    echo [5a/5] Updating LUN 0 Dual-Boot GPT via native Fastboot ^(HyperOS 1/2/3/4 compatible^)...
-    echo        Protected partitions 1..28 ^(xbl/abl/persist/modemst/super^) will NEVER be touched.
-    set "UDATA_SZ="
-    for /f "tokens=3 delims=:" %%A in ('fastboot -s "%SERIAL%" getvar partition-size:userdata 2^>^&1 ^| findstr /i "partition-size:userdata"') do (
-        for /f "tokens=1" %%B in ("%%A") do set "UDATA_SZ=%%B"
-    )
-    call :check_udata_sz
+set "LEGACY_CUR_SLOT="
+set "LEGACY_OTHER_SLOT="
+if "%FLASH_UEFI%"=="legacy-slot" (
+    call :preflight_legacy_slot
     if errorlevel 1 goto :fail
-    call :run_dual_gpt
-    if errorlevel 1 goto :fail
-    fastboot -s "%SERIAL%" flash partition:0 "%WORK_DIR%\gpt_both0_dual.bin"
-    if errorlevel 1 (
-        echo [ERROR] Failed to flash Dual-Boot GPT!
-        goto :fail
-    )
-    fastboot -s "%SERIAL%" reboot bootloader
-    if errorlevel 1 (
-        echo [ERROR] Failed to reboot to bootloader after GPT update!
-        goto :fail
-    )
-    call :wait_fastboot_ready
-    if "%WIPE_USERDATA%"=="yes" (
-        echo [5a/5] Formatting shrunk Android userdata ^& metadata ^(--wipe-userdata=yes^)...
-        fastboot -s "%SERIAL%" erase userdata
-        fastboot -s "%SERIAL%" erase metadata
-    )
-) else (
-    echo [5a/5] Skipping GPT repartition ^(action=%ACTION%, mode=%MODE%, repartition=%REPARTITION%^).
 )
 
-if "%MODE%"=="dual" (
-    call :verify_dual_partitions
+if "%ACTION%"=="install" if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" (
+    call :step5a_repart_dual
+    if errorlevel 1 goto :fail
+)
+if not "%ACTION%"=="install" goto :verify_layout_after_repart
+if not "%MODE%"=="dual" goto :verify_layout_after_repart
+if /i not "%REPARTITION%"=="yes" goto :verify_layout_after_repart
+goto :after_layout_verify
+:verify_layout_after_repart
+echo [5a/5] Skipping GPT repartition ^(action=%ACTION%, mode=%MODE%, repartition=%REPARTITION%^).
+if "%MODE%"=="dual" if exist "%REPO_ROOT%\out_installer\repartition.pending" (
+    echo [ERROR] Unfinished GPT repartition detected ^(%REPO_ROOT%\out_installer\repartition.pending^).
+    echo         Refusing No Partition resume without completing userdata/metadata erase.
+    goto :fail
+)
+call :verify_mode_layout "%MODE%"
+if not "%ERRORLEVEL%"=="0" goto :fail
+:after_layout_verify
+
+if "%MODE%"=="single" (
+    call :confirm_single_boot_erase
     if errorlevel 1 goto :fail
 )
 
 echo [5b/5] Streaming 4K FAT32 WinPE image to '%STAGE_PART%', then clearing previous ESP ^('%ESP_NAME%'^)...
-fastboot -s "%SERIAL%" erase "%STAGE_PART%"
+"%FASTBOOT_EXE%" -s "%SERIAL%" erase "%STAGE_PART%"
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] Failed to erase '%STAGE_PART%' before flashing!
+    goto :fail
+)
 if exist "%INSTALLER_DIR%\flash_raw_sparse.py" (
     "%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\flash_raw_sparse.py" --serial "%SERIAL%" --partition "%STAGE_PART%" --image "%STAGE_IMG%"
 ) else (
-    fastboot -s "%SERIAL%" -S 448M flash "%STAGE_PART%" "%STAGE_IMG%"
+    "%FASTBOOT_EXE%" -s "%SERIAL%" -S 448M flash "%STAGE_PART%" "%STAGE_IMG%"
 )
-if errorlevel 1 (
+if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] Failed to flash '%STAGE_PART%'! Previous ESP '%ESP_NAME%' was NOT erased.
     goto :fail
 )
 del /f /q "%STAGE_IMG%"
 REM Erase previous ESP ONLY after winstage has flashed cleanly (install.sh parity)
-fastboot -s "%SERIAL%" erase "%ESP_NAME%"
+"%FASTBOOT_EXE%" -s "%SERIAL%" erase "%ESP_NAME%"
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] Failed to erase previous ESP '%ESP_NAME%'!
+    goto :fail
+)
 echo [5b/5] Rebooting Fastboot cleanly to flush ABL download buffer before booting UEFI...
-fastboot -s "%SERIAL%" reboot bootloader
-if errorlevel 1 (
+"%FASTBOOT_EXE%" -s "%SERIAL%" reboot bootloader
+if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] Failed to reboot to bootloader after staging flash!
     goto :fail
 )
 call :wait_fastboot_ready
+if not "%ERRORLEVEL%"=="0" goto :fail
 
 if "%FLASH_UEFI%"=="legacy-slot" (
     call :flash_inactive_uefi_slot
@@ -828,8 +1064,8 @@ if "%ACTION%"=="update-drivers" (
 ) else (
     echo [5c/5] Booting WinSheng UEFI ^("%UEFI_BASENAME%"^) into unattended WinPE installer...
 )
-fastboot -s "%SERIAL%" boot "%UEFI_IMG%"
-if errorlevel 1 (
+"%FASTBOOT_EXE%" -s "%SERIAL%" boot "%UEFI_IMG%"
+if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] fastboot boot "%UEFI_IMG%" failed!
     goto :fail
 )
@@ -853,6 +1089,66 @@ if "%FLASH_UEFI%"=="dualboot" (
 call :maybe_pause
 exit /b 0
 
+:do_restore_android
+if "%DRY_RUN%"=="0" (
+    call :ensure_fastboot
+    if errorlevel 1 (
+        call :maybe_pause
+        exit /b 1
+    )
+)
+set "WS_INSTALLER_DIR=%INSTALLER_DIR%"
+set "WS_WORK_DIR=%WORK_DIR%"
+set "WS_BOOT_RESTORE=%BOOT_RESTORE%"
+set "WS_STOCK_BOOT=%STOCK_BOOT%"
+set "WS_BACKUP_GPT=%BACKUP_GPT%"
+set "WS_WIPE_USERDATA=%WIPE_USERDATA%"
+set "WS_NON_INTERACTIVE=%NON_INTERACTIVE%"
+set "WS_DRY_RUN=%DRY_RUN%"
+call :run_py_helper run-restore-android
+if not "%ERRORLEVEL%"=="0" goto :fail
+call :maybe_pause
+exit /b 0
+
+:ensure_fastboot
+set "WS_EFB_OUT=%TEMP%\winsheng_efb_%RANDOM%_%RANDOM%.txt"
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\ensure_fastboot.py" --release-dir "%REPO_ROOT%" --work-dir "%WORK_DIR%" --out-file "%WS_EFB_OUT%" >nul
+if not "%ERRORLEVEL%"=="0" (
+    if exist "%WS_EFB_OUT%" del /f /q "%WS_EFB_OUT%" >nul 2>&1
+    echo [ERROR] Could not provision a modern Android Platform-Tools fastboot.exe!
+    exit /b 1
+)
+set "FASTBOOT_EXE="
+if exist "%WS_EFB_OUT%" (
+    set /p FASTBOOT_EXE=<"%WS_EFB_OUT%"
+    del /f /q "%WS_EFB_OUT%" >nul 2>&1
+)
+if not defined FASTBOOT_EXE (
+    echo [ERROR] ensure_fastboot.py returned an empty fastboot path!
+    exit /b 1
+)
+if not exist "%FASTBOOT_EXE%" (
+    echo [ERROR] Resolved fastboot binary does not exist: "%FASTBOOT_EXE%"
+    exit /b 1
+)
+set "WINSHENG_FASTBOOT=%FASTBOOT_EXE%"
+for %%F in ("%FASTBOOT_EXE%") do set "PATH=%%~dpF;%PATH%"
+exit /b 0
+
+:wipe_shrunk_userdata
+echo [5a/5] Formatting shrunk Android userdata ^& metadata ^(--wipe-userdata=yes^)...
+"%FASTBOOT_EXE%" -s "%SERIAL%" erase userdata
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] Failed to erase Android userdata!
+    exit /b 1
+)
+"%FASTBOOT_EXE%" -s "%SERIAL%" erase metadata
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] Failed to erase Android metadata!
+    exit /b 1
+)
+exit /b 0
+
 :fail
 call :maybe_pause
 exit /b 1
@@ -860,6 +1156,88 @@ exit /b 1
 REM ============================================================================
 REM Helper Subroutines
 REM ============================================================================
+:require_opt_val
+set "OPT_NAME=%~1"
+set "OPT_VAL=%~2"
+if not defined OPT_VAL (
+    echo [ERROR] Missing value for option "%OPT_NAME%".
+    exit /b 1
+)
+set "OPT_TRIM="
+for /f "tokens=* delims= 	" %%A in ("%OPT_VAL%") do set "OPT_TRIM=%%A"
+if not defined OPT_TRIM (
+    echo [ERROR] Whitespace-only value is not allowed for option "%OPT_NAME%".
+    exit /b 1
+)
+if "%OPT_TRIM:~0,1%"=="-" (
+    echo [ERROR] Invalid or missing value for option "%OPT_NAME%" ^(got "%OPT_VAL%"^).
+    exit /b 1
+)
+exit /b 0
+
+:check_pass_val
+set "PASS_CHK=%~1"
+if defined PASS_CHK if "%PASS_CHK:~0,1%"=="-" (
+    echo [ERROR] Invalid option-shaped value for "--pass" ^(got "%PASS_CHK%"^; pass "" for empty password^).
+    exit /b 1
+)
+exit /b 0
+
+:wait_and_verify_fastboot
+set "WS_FB_OUT=%TEMP%\winsheng_fb_%RANDOM%_%RANDOM%.txt"
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper wait-verify-device > "%WS_FB_OUT%"
+if not "%ERRORLEVEL%"=="0" (
+    if exist "%WS_FB_OUT%" del /f /q "%WS_FB_OUT%" >nul 2>&1
+    exit /b 1
+)
+set "SERIAL="
+if exist "%WS_FB_OUT%" (
+    set /p SERIAL=<"%WS_FB_OUT%"
+    del /f /q "%WS_FB_OUT%" >nul 2>&1
+)
+if not defined SERIAL exit /b 1
+exit /b 0
+
+:preflight_fresh_repart
+set "WS_UD_OUT=%TEMP%\winsheng_ud_%RANDOM%_%RANDOM%.txt"
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper preflight-fresh-repart --serial "%SERIAL%" > "%WS_UD_OUT%"
+if not "%ERRORLEVEL%"=="0" (
+    if exist "%WS_UD_OUT%" del /f /q "%WS_UD_OUT%" >nul 2>&1
+    exit /b 1
+)
+set "UDATA_SZ="
+if exist "%WS_UD_OUT%" (
+    set /p UDATA_SZ=<"%WS_UD_OUT%"
+    del /f /q "%WS_UD_OUT%" >nul 2>&1
+)
+if not defined UDATA_SZ exit /b 1
+echo [OK] Verified clean stock LUN 0 userdata size: %UDATA_SZ%
+exit /b 0
+
+:verify_repart_dual
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper verify-mode --serial "%SERIAL%" --mode dual --expected-win-gb %WIN_GB% --expected-total-userdata %UDATA_SZ%
+if not "%ERRORLEVEL%"=="0" exit /b 1
+exit /b 0
+
+:verify_mode_layout
+if not "%~3"=="" (
+    "%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper verify-mode --serial "%SERIAL%" --mode "%~1" --expected-win-gb %~2 --expected-total-userdata %~3
+) else if not "%~2"=="" (
+    "%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper verify-mode --serial "%SERIAL%" --mode "%~1" --expected-win-gb %~2
+) else (
+    "%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper verify-mode --serial "%SERIAL%" --mode "%~1"
+)
+if not "%ERRORLEVEL%"=="0" exit /b 1
+exit /b 0
+
+:set_action_cli
+set "NEXT_ACT=%~1"
+if defined ACTION (
+    if /i not "%ACTION%"=="%NEXT_ACT%" set "ACTION_CONFLICT=%ACTION% vs %NEXT_ACT%"
+)
+set "ACTION=%NEXT_ACT%"
+set "ACTION_FROM_CLI=1"
+exit /b 0
 :run_py_helper
 "%PYTHON_EXE%" %PYTHON_ARG% -c "import sys; s=open(sys.argv[1],'r',encoding='utf-8').read().replace('\r\n','\n'); exec(compile(s.rsplit('\n#===WINSHENG_HOST_HELPER_PY===\n',1)[1], sys.argv[1], 'exec'), {'__name__':'__main__'})" "%BAT_SELF%" "%~1"
 exit /b %ERRORLEVEL%
@@ -868,27 +1246,64 @@ exit /b %ERRORLEVEL%
 if "%NON_INTERACTIVE%"=="0" pause
 exit /b 0
 
+:step5a_repart_dual
+echo [5a/5] Updating LUN 0 Dual-Boot GPT via native Fastboot ^(HyperOS 1/2/3/4 compatible^)...
+echo        Protected partitions 1..28 ^(xbl/abl/persist/modemst/super^) will NEVER be touched.
+call :preflight_fresh_repart
+if not "%ERRORLEVEL%"=="0" exit /b 1
+call :run_dual_gpt
+if not "%ERRORLEVEL%"=="0" exit /b 1
+if not exist "%REPO_ROOT%\out_installer" mkdir "%REPO_ROOT%\out_installer" >nul 2>&1
+copy /Y "%WORK_DIR%\gpt_both0_dual.bin" "%REPO_ROOT%\out_installer\repartition.pending" >nul
+"%FASTBOOT_EXE%" -s "%SERIAL%" flash partition:0 "%WORK_DIR%\gpt_both0_dual.bin"
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] Failed to flash Dual-Boot GPT!
+    exit /b 1
+)
+"%FASTBOOT_EXE%" -s "%SERIAL%" reboot bootloader
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] Failed to reboot to bootloader after GPT update!
+    exit /b 1
+)
+call :wait_fastboot_ready
+if not "%ERRORLEVEL%"=="0" exit /b 1
+REM Verify Dual-Boot partitions, requested WIN_GB, and exact pre-repartition total capacity BEFORE optional userdata erase!
+call :verify_repart_dual
+if not "%ERRORLEVEL%"=="0" exit /b 1
+if not "%WIPE_USERDATA%"=="yes" exit /b 0
+call :wipe_shrunk_userdata
+if not "%ERRORLEVEL%"=="0" exit /b 1
+if exist "%REPO_ROOT%\out_installer\repartition.pending" del /f /q "%REPO_ROOT%\out_installer\repartition.pending" >nul 2>&1
+exit /b 0
+
 :find_python
-python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>&1
-if not errorlevel 1 (
-    for /f "delims=" %%P in ('python -c "import sys; print(sys.executable)" 2^>nul') do set "PYTHON_EXE=%%P"
+set "PY_FIND_TMP=%TEMP%\winsheng_py_%RANDOM%_%RANDOM%.txt"
+del /f /q "%PY_FIND_TMP%" >nul 2>&1
+python -c "import ctypes,sys; sys.exit(1) if sys.version_info<(3,9) else None; p=sys.executable; cp=ctypes.windll.kernel32.GetConsoleCP(); enc=f'cp{cp}' if cp else 'mbcs'; enc_ok=lambda s:(s.encode(enc,'replace').decode(enc)==s); out=p if enc_ok(p) else (lambda b:(ctypes.windll.kernel32.GetShortPathNameW(p,b,len(b)),b.value)[1])(ctypes.create_unicode_buffer(32768)); open(sys.argv[1],'wb').write(out.encode(enc)+b'\r\n')" "%PY_FIND_TMP%" >nul 2>&1
+if "%ERRORLEVEL%"=="0" if exist "%PY_FIND_TMP%" (
+    set /p PYTHON_EXE=<"%PY_FIND_TMP%"
+    del /f /q "%PY_FIND_TMP%" >nul 2>&1
     if defined PYTHON_EXE exit /b 0
 )
-py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>&1
-if not errorlevel 1 (
-    for /f "delims=" %%P in ('py -3 -c "import sys; print(sys.executable)" 2^>nul') do set "PYTHON_EXE=%%P"
+del /f /q "%PY_FIND_TMP%" >nul 2>&1
+py -3 -c "import ctypes,sys; sys.exit(1) if sys.version_info<(3,9) else None; p=sys.executable; cp=ctypes.windll.kernel32.GetConsoleCP(); enc=f'cp{cp}' if cp else 'mbcs'; enc_ok=lambda s:(s.encode(enc,'replace').decode(enc)==s); out=p if enc_ok(p) else (lambda b:(ctypes.windll.kernel32.GetShortPathNameW(p,b,len(b)),b.value)[1])(ctypes.create_unicode_buffer(32768)); open(sys.argv[1],'wb').write(out.encode(enc)+b'\r\n')" "%PY_FIND_TMP%" >nul 2>&1
+if "%ERRORLEVEL%"=="0" if exist "%PY_FIND_TMP%" (
+    set /p PYTHON_EXE=<"%PY_FIND_TMP%"
+    del /f /q "%PY_FIND_TMP%" >nul 2>&1
     if defined PYTHON_EXE exit /b 0
 )
+del /f /q "%PY_FIND_TMP%" >nul 2>&1
 for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python*" "C:\Python*") do (
-    if exist "%%~D\python.exe" (
-        "%%~D\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>&1
-        if not errorlevel 1 (
-            set "PYTHON_EXE=%%~D\python.exe"
-            exit /b 0
-        )
-    )
+    if not defined PYTHON_EXE if exist "%%~D\python.exe" call :probe_python_candidate "%%~D\python.exe"
 )
+if defined PYTHON_EXE exit /b 0
 exit /b 1
+
+:probe_python_candidate
+"%~1" -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>&1
+if not "%ERRORLEVEL%"=="0" exit /b 1
+set "PYTHON_EXE=%~1"
+exit /b 0
 
 :find_wim_tools
 for /f "delims=" %%Z in ('where 7z.exe 2^>nul') do if not defined SEVENZIP_EXE set "SEVENZIP_EXE=%%Z"
@@ -911,15 +1326,54 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "if (([Securi
 exit /b %ERRORLEVEL%
 
 :elevate_uac
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $q = [char]34; $inner = $q + $env:BAT_SELF + $q + ' --ws-elevated --ws-cwd ' + $q + $env:BAT_ORIG_CWD + $q; if ($env:BAT_RAW_ARGS) { $inner = $inner + ' ' + $env:BAT_RAW_ARGS }; $argLine = '/c ' + $q + $inner + $q; $p = Start-Process -FilePath 'cmd.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { Write-Host '[ERROR] UAC elevation failed or was cancelled.'; exit 1 }"
-exit /b %ERRORLEVEL%
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $q = [char]34; $inner = $q + $env:BAT_SELF + $q + ' --ws-elevated --ws-cwd ' + $q + $env:BAT_ORIG_CWD + $q; if ($env:WS_ELEV_EXTRA) { $inner = $inner + ' ' + $env:WS_ELEV_EXTRA }; if ($env:BAT_RAW_ARGS) { $inner = $inner + ' ' + $env:BAT_RAW_ARGS }; $argLine = '/c ' + $q + $inner + $q; $p = Start-Process -FilePath 'cmd.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru; if ($p.ExitCode -ne 0) { exit 1 } else { exit 0 } } catch { Write-Host '[ERROR] UAC elevation failed or was cancelled.'; exit 1 }"
+if not "%ERRORLEVEL%"=="0" exit /b 1
+exit /b 0
 
 :try_release_root
 set "CAND=%~f1"
-if exist "%CAND%\installer\generate_payload.py" if exist "%CAND%\installer\gen_dual_gpt.py" if exist "%CAND%\dist\UEFI-sheng.img" if exist "%CAND%\dist\drivers" (
-    set "REPO_ROOT=%CAND%"
-    set "INSTALLER_DIR=%CAND%\installer"
-    exit /b 0
+if "%ACTION%"=="restore-android" (
+    if exist "%CAND%\installer\restore_android.py" if exist "%CAND%\installer\gen_dual_gpt.py" if exist "%CAND%\installer\patch_dualboot.py" if exist "%CAND%\installer\ensure_fastboot.py" (
+        findstr /c:"validate_backup_stock_gpt" "%CAND%\installer\gen_dual_gpt.py" >nul 2>&1
+        if not errorlevel 1 (
+            findstr /c:"validate_stock_boot_bytes" "%CAND%\installer\patch_dualboot.py" >nul 2>&1
+            if not errorlevel 1 (
+                findstr /c:"check_getvar_all_no_foreign_parts" "%CAND%\installer\restore_android.py" >nul 2>&1
+                if not errorlevel 1 (
+                    findstr /c:"preflight-fresh-repart" "%CAND%\installer\restore_android.py" >nul 2>&1
+                    if not errorlevel 1 (
+                        findstr /c:"expected-total-userdata" "%CAND%\installer\restore_android.py" >nul 2>&1
+                        if not errorlevel 1 (
+                            set "REPO_ROOT=%CAND%"
+                            set "INSTALLER_DIR=%CAND%\installer"
+                            exit /b 0
+                        )
+                    )
+                )
+            )
+        )
+    )
+    exit /b 1
+)
+if exist "%CAND%\installer\generate_payload.py" if exist "%CAND%\installer\gen_dual_gpt.py" if exist "%CAND%\installer\restore_android.py" if exist "%CAND%\installer\patch_dualboot.py" if exist "%CAND%\installer\ensure_fastboot.py" if exist "%CAND%\dist\UEFI-sheng.img" if exist "%CAND%\dist\drivers" (
+    findstr /c:"--fastboot-hex" "%CAND%\installer\gen_dual_gpt.py" >nul 2>&1
+    if not errorlevel 1 (
+        findstr /c:"validate_stock_boot_bytes" "%CAND%\installer\patch_dualboot.py" >nul 2>&1
+        if not errorlevel 1 (
+            findstr /c:"check_getvar_all_no_foreign_parts" "%CAND%\installer\restore_android.py" >nul 2>&1
+            if not errorlevel 1 (
+                findstr /c:"preflight-fresh-repart" "%CAND%\installer\restore_android.py" >nul 2>&1
+                if not errorlevel 1 (
+                    findstr /c:"expected-total-userdata" "%CAND%\installer\restore_android.py" >nul 2>&1
+                    if not errorlevel 1 (
+                        set "REPO_ROOT=%CAND%"
+                        set "INSTALLER_DIR=%CAND%\installer"
+                        exit /b 0
+                    )
+                )
+            )
+        )
+    )
 )
 exit /b 1
 
@@ -927,6 +1381,7 @@ exit /b 1
 set "WS_RELEASE_DIR=%~1"
 set "WS_SCRIPT_DIR=%SCRIPT_DIR%"
 set "WS_ORIG_CWD=%CD%"
+set "WS_ACTION=%ACTION%"
 set "WS_OUT_FILE=%TEMP%\winsheng_rel_%RANDOM%_%RANDOM%.txt"
 if exist "%WS_OUT_FILE%" del /f /q "%WS_OUT_FILE%" >nul 2>&1
 call :run_py_helper find-release
@@ -1055,7 +1510,11 @@ if "%ACTION_CHOICE%"=="2" (
     set "ACTION=update-drivers"
     exit /b 0
 )
-echo [ERROR] Invalid choice "%ACTION_CHOICE%". Enter 1 for Fresh Install or 2 for Update All Drivers + UEFI.
+if "%ACTION_CHOICE%"=="3" (
+    set "ACTION=restore-android"
+    exit /b 0
+)
+echo [ERROR] Invalid choice "%ACTION_CHOICE%". Enter 1 for Fresh Install, 2 for Update All Drivers + UEFI, or 3 for Restore Stock Android.
 exit /b 1
 
 :resolve_ram_choice
@@ -1145,11 +1604,7 @@ if "%ACTION%"=="update-drivers" (
         set "FLASH_UEFI=no"
         exit /b 0
     )
-    if "%FLASH_UEFI_CHOICE%"=="4" (
-        set "FLASH_UEFI=legacy-slot"
-        exit /b 0
-    )
-    echo [ERROR] Invalid choice "%FLASH_UEFI_CHOICE%". Enter 1, 2, 3, or 4.
+    echo [ERROR] Invalid choice "%FLASH_UEFI_CHOICE%". Enter 1, 2, or 3.
     exit /b 1
 )
 if "%FLASH_UEFI_CHOICE%"=="1" (
@@ -1194,36 +1649,100 @@ echo [OK] Detected userdata size: %UDATA_SZ%
 exit /b 0
 
 :run_dual_gpt
-"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\gen_dual_gpt.py" --userdata-size %UDATA_SZ% --win-gb %WIN_GB% --out "%WORK_DIR%\gpt_both0_dual.bin"
-if errorlevel 1 (
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\gen_dual_gpt.py" --fastboot-hex --userdata-size %UDATA_SZ% --win-gb %WIN_GB% --out "%WORK_DIR%\gpt_both0_dual.bin"
+if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] Dual-Boot GPT generation failed!
     exit /b 1
 )
 exit /b 0
 
+:confirm_single_boot_erase
+if "%NON_INTERACTIVE%"=="1" (
+    if "%CONFIRM_SINGLE_BOOT%"=="1" exit /b 0
+    echo [ERROR] --mode single in --non-interactive mode requires --confirm-single-boot.
+    exit /b 1
+)
+echo.
+echo [WARNING] Single-Boot mode ^(action=%ACTION%^) will ERASE 'super' and 'rescue'!
+echo           Stock Android and Single-Boot Windows share the exact same 29-partition GPT,
+echo           so Fastboot CANNOT verify whether Windows is already installed on this tablet.
+echo           If this tablet is running Stock Android, continuing WILL DESTROY HyperOS!
+set "SB_CONFIRM="
+set /p "SB_CONFIRM=Type ERASE-SUPER to confirm Single-Boot mode and erase 'super' + 'rescue': "
+if not "%SB_CONFIRM%"=="ERASE-SUPER" (
+    echo [ABORT] Single-Boot confirmation failed. Device was NOT modified.
+    exit /b 1
+)
+exit /b 0
+
+:preflight_legacy_slot
+set "WS_SL_OUT=%TEMP%\winsheng_slot_%RANDOM%_%RANDOM%.txt"
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper get-slot --serial "%SERIAL%" > "%WS_SL_OUT%"
+if not "%ERRORLEVEL%"=="0" (
+    if exist "%WS_SL_OUT%" del /f /q "%WS_SL_OUT%" >nul 2>&1
+    echo [ERROR] Could not reliably determine active A/B boot slot! Aborting.
+    exit /b 1
+)
+set "LEGACY_CUR_SLOT="
+if exist "%WS_SL_OUT%" (
+    set /p LEGACY_CUR_SLOT=<"%WS_SL_OUT%"
+    del /f /q "%WS_SL_OUT%" >nul 2>&1
+)
+set "LEGACY_OTHER_SLOT="
+if /i "%LEGACY_CUR_SLOT%"=="a" set "LEGACY_OTHER_SLOT=b"
+if /i "%LEGACY_CUR_SLOT%"=="b" set "LEGACY_OTHER_SLOT=a"
+if not defined LEGACY_OTHER_SLOT (
+    echo [ERROR] Invalid active A/B boot slot "%LEGACY_CUR_SLOT%". Aborting!
+    exit /b 1
+)
+if "%NON_INTERACTIVE%"=="1" (
+    if "%CONFIRM_LEGACY_SLOT%"=="1" exit /b 0
+    echo [ERROR] --flash-uefi legacy-slot in --non-interactive mode requires --confirm-legacy-slot.
+    exit /b 1
+)
+echo.
+echo [WARNING] Legacy 2-slot mode ^(--flash-uefi legacy-slot^) will flash UEFI to inactive 'boot_%LEGACY_OTHER_SLOT%'
+echo           and assume active 'boot_%LEGACY_CUR_SLOT%' currently contains Stock HyperOS.
+echo           Fastboot CANNOT inspect boot_a/boot_b; if UEFI is already active on 'boot_%LEGACY_CUR_SLOT%',
+echo           this WILL OVERWRITE HyperOS on 'boot_%LEGACY_OTHER_SLOT%'! ^(Prefer '--flash-uefi dualboot'.^)
+set "LEG_CONFIRM="
+set /p "LEG_CONFIRM=Type FLASH-INACTIVE to confirm active 'boot_%LEGACY_CUR_SLOT%' is Stock HyperOS and continue: "
+if not "%LEG_CONFIRM%"=="FLASH-INACTIVE" (
+    echo [ABORT] Legacy-slot confirmation failed. Device was NOT modified.
+    exit /b 1
+)
+exit /b 0
+
 :flash_inactive_uefi_slot
-set "RAW_SLOT="
-for /f "tokens=2 delims=:" %%A in ('fastboot -s "%SERIAL%" getvar current-slot 2^>^&1 ^| findstr /i /c:"current-slot"') do (
-    for /f "tokens=1" %%B in ("%%A") do set "RAW_SLOT=%%B"
+set "WS_SL_OUT=%TEMP%\winsheng_slot_%RANDOM%_%RANDOM%.txt"
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper get-slot --serial "%SERIAL%" > "%WS_SL_OUT%"
+if not "%ERRORLEVEL%"=="0" (
+    if exist "%WS_SL_OUT%" del /f /q "%WS_SL_OUT%" >nul 2>&1
+    echo [ERROR] Could not reliably determine active A/B boot slot! Aborting to avoid overwriting the active slot.
+    exit /b 1
 )
-set "CUR_SLOT=a"
-set "OTHER_SLOT=b"
-if /i "%RAW_SLOT%"=="b" (
-    set "CUR_SLOT=b"
-    set "OTHER_SLOT=a"
+set "CUR_SLOT="
+if exist "%WS_SL_OUT%" (
+    set /p CUR_SLOT=<"%WS_SL_OUT%"
+    del /f /q "%WS_SL_OUT%" >nul 2>&1
 )
-if /i "%RAW_SLOT%"=="_b" (
-    set "CUR_SLOT=b"
-    set "OTHER_SLOT=a"
+if /i not "%CUR_SLOT%"=="%LEGACY_CUR_SLOT%" (
+    echo [ERROR] Active A/B boot slot changed unexpectedly across reboot ^(pre=%LEGACY_CUR_SLOT%, post=%CUR_SLOT%^)! Aborting boot flash.
+    exit /b 1
+)
+set "OTHER_SLOT=%LEGACY_OTHER_SLOT%"
+if not defined OTHER_SLOT (
+    echo [ERROR] Invalid target A/B boot slot. Aborting!
+    exit /b 1
 )
 echo [5c-slot/5] Flashing %UEFI_BASENAME% to inactive slot 'boot_%OTHER_SLOT%' ^(preserving Android on 'boot_%CUR_SLOT%'^)...
-fastboot -s "%SERIAL%" flash "boot_%OTHER_SLOT%" "%UEFI_IMG%"
-if errorlevel 1 (
+"%FASTBOOT_EXE%" -s "%SERIAL%" flash "boot_%OTHER_SLOT%" "%UEFI_IMG%"
+if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] Failed to flash UEFI to boot_%OTHER_SLOT%!
     exit /b 1
 )
-fastboot -s "%SERIAL%" set_active %OTHER_SLOT%
-if errorlevel 1 (
+"%FASTBOOT_EXE%" -s "%SERIAL%" set_active %OTHER_SLOT%
+if not "%ERRORLEVEL%"=="0" (
     echo [ERROR] Failed to set active slot to %OTHER_SLOT%!
     exit /b 1
 )
@@ -1270,6 +1789,41 @@ if /i not "%FB_UNLOCKED%"=="yes" (
 echo [OK] Verified target device: serial=%SERIAL%, product=%FB_PROD%, unlocked=%FB_UNLOCKED%
 exit /b 0
 
+:offer_tablet_handoff
+set "HANDOFF_DONE=0"
+set "HANDOFF_RC=0"
+echo [INFO] Detected that you are running directly ON the ARM64 Xiaomi Pad 6S Pro tablet!
+echo        You do NOT need a PC, Python, USB cable, or Fastboot to update drivers/tools/UEFI.
+echo.
+set "TABLET_HANDOFF="
+set /p "TABLET_HANDOFF=Run Direct On-Tablet Updater (Update-OnTablet.bat) now? [Y/n]: "
+if /i "%TABLET_HANDOFF%"=="n" (
+    echo.
+    exit /b 0
+)
+if /i "%TABLET_HANDOFF%"=="no" (
+    echo.
+    exit /b 0
+)
+call "%SCRIPT_DIR%..\Update-OnTablet.bat"
+set "HANDOFF_RC=%ERRORLEVEL%"
+set "HANDOFF_DONE=1"
+exit /b 0
+
+:verify_not_dual_for_single
+set "DUAL_HIT="
+for %%P in (winesp winstage win11) do (
+    for /f "tokens=3 delims=:" %%A in ('fastboot -s "%SERIAL%" getvar partition-size:%%P 2^>^&1 ^| findstr /i /c:"partition-size:%%P:"') do (
+        for /f "tokens=1" %%B in ("%%A") do if not "%%B"=="0x0" set "DUAL_HIT=%%P"
+    )
+)
+if defined DUAL_HIT (
+    echo [ERROR] Refusing Single-Boot operation: Dual-Boot partition '%DUAL_HIT%' exists on this device!
+    echo         Continuing in Single-Boot mode would erase Android 'super' and 'rescue'. Re-run in Dual-Boot mode instead.
+    exit /b 1
+)
+exit /b 0
+
 :verify_dual_partitions
 for %%P in (winesp winstage win11) do (
     set "PSZ="
@@ -1294,16 +1848,8 @@ echo [OK] Verified partition %~1 ^(size=%PSZ%^)
 exit /b 0
 
 :wait_fastboot_ready
-ping -n 4 127.0.0.1 >nul
-:wait_fastboot_ready_loop
-set "FB_PROD="
-for /f "tokens=2 delims=:" %%A in ('fastboot -s "%SERIAL%" getvar product 2^>^&1 ^| findstr /i /c:"product:"') do (
-    for /f "tokens=1" %%B in ("%%A") do set "FB_PROD=%%B"
-)
-if /i not "%FB_PROD%"=="sheng" (
-    ping -n 2 127.0.0.1 >nul
-    goto :wait_fastboot_ready_loop
-)
+"%PYTHON_EXE%" %PYTHON_ARG% "%INSTALLER_DIR%\restore_android.py" --helper wait-reboot --serial "%SERIAL%"
+if not "%ERRORLEVEL%"=="0" exit /b 1
 exit /b 0
 
 goto :eof
@@ -1354,18 +1900,95 @@ def _console_encoding() -> str:
     return "utf-8"
 
 
+def _encode_cmd_lossless(text: str, enc: str) -> bytes | None:
+    try:
+        raw = text.encode(enc, errors="strict")
+        if raw.decode(enc, errors="strict") != text:
+            return None
+        return raw + b"\r\n"
+    except UnicodeError:
+        return None
+
+
 def _write_cmd_out(out_path: str, text: str) -> None:
     enc = _console_encoding()
-    Path(out_path).write_bytes((text + "\r\n").encode(enc, errors="replace"))
+    encoded = _encode_cmd_lossless(text, enc)
+    if encoded is None:
+        if sys.platform == "win32":
+            import ctypes
+            buf = ctypes.create_unicode_buffer(32768)
+            n = ctypes.windll.kernel32.GetShortPathNameW(text, buf, len(buf))
+            if n and n < len(buf):
+                encoded = _encode_cmd_lossless(buf.value, enc)
+        if encoded is None:
+            raise RuntimeError(
+                f"Path {text!r} cannot be losslessly represented in Windows console codepage {enc}"
+            )
+    Path(out_path).write_bytes(encoded)
 
 
 def _is_valid_release_root(p: Path) -> bool:
-    return (
+    gpt_py = p / "installer" / "gen_dual_gpt.py"
+    pdb_py = p / "installer" / "patch_dualboot.py"
+    ra_py = p / "installer" / "restore_android.py"
+    efb_py = p / "installer" / "ensure_fastboot.py"
+    if not (
         (p / "installer" / "generate_payload.py").is_file()
-        and (p / "installer" / "gen_dual_gpt.py").is_file()
+        and ra_py.is_file()
+        and gpt_py.is_file()
+        and pdb_py.is_file()
+        and efb_py.is_file()
         and (p / "dist" / "UEFI-sheng.img").is_file()
         and (p / "dist" / "drivers").is_dir()
-    )
+    ):
+        return False
+    try:
+        gpt_txt = gpt_py.read_text(encoding="utf-8", errors="ignore")
+        pdb_txt = pdb_py.read_text(encoding="utf-8", errors="ignore")
+        ra_txt = ra_py.read_text(encoding="utf-8", errors="ignore")
+        efb_txt = efb_py.read_text(encoding="utf-8", errors="ignore")
+        return (
+            "--fastboot-hex" in gpt_txt
+            and "validate_backup_stock_gpt" in gpt_txt
+            and "validate_stock_boot_bytes" in pdb_txt
+            and "preflight-fresh-repart" in ra_txt
+            and "expected-total-userdata" in ra_txt
+            and "check_getvar_all_no_foreign_parts" in ra_txt
+            and "ensure_fastboot" in efb_txt
+        )
+    except OSError:
+        return False
+
+
+def _is_valid_restore_root(p: Path) -> bool:
+    gpt_py = p / "installer" / "gen_dual_gpt.py"
+    pdb_py = p / "installer" / "patch_dualboot.py"
+    ra_py = p / "installer" / "restore_android.py"
+    efb_py = p / "installer" / "ensure_fastboot.py"
+    if not (
+        ra_py.is_file()
+        and gpt_py.is_file()
+        and pdb_py.is_file()
+        and efb_py.is_file()
+    ):
+        return False
+    try:
+        gpt_txt = gpt_py.read_text(encoding="utf-8", errors="ignore")
+        pdb_txt = pdb_py.read_text(encoding="utf-8", errors="ignore")
+        ra_txt = ra_py.read_text(encoding="utf-8", errors="ignore")
+        efb_txt = efb_py.read_text(encoding="utf-8", errors="ignore")
+        return (
+            "--restore-stock" in gpt_txt
+            and "validate_backup_stock_gpt" in gpt_txt
+            and "validate_stock_boot_bytes" in pdb_txt
+            and "def run_restore" in ra_txt
+            and "preflight-fresh-repart" in ra_txt
+            and "expected-total-userdata" in ra_txt
+            and "check_getvar_all_no_foreign_parts" in ra_txt
+            and "ensure_fastboot" in efb_txt
+        )
+    except OSError:
+        return False
 
 
 def _release_ver_key(name: str) -> tuple:
@@ -1376,11 +1999,11 @@ def _release_ver_key(name: str) -> tuple:
     return (0, (), name.lower())
 
 
-def _scan_release_base(base: Path) -> Path | None:
+def _scan_release_base(base: Path, check_fn=_is_valid_release_root) -> Path | None:
     if not base.is_dir():
         return None
     for cand in (base, base.parent):
-        if _is_valid_release_root(cand):
+        if check_fn(cand):
             return cand.resolve()
     try:
         entries = [d for d in base.iterdir() if d.is_dir() and d.name.lower().startswith("sharkywoa-sheng")]
@@ -1389,7 +2012,7 @@ def _scan_release_base(base: Path) -> Path | None:
     entries.sort(key=lambda d: _release_ver_key(d.name), reverse=True)
     for d in entries:
         for cand in (d, d / "SharkyWoA-sheng"):
-            if _is_valid_release_root(cand):
+            if check_fn(cand):
                 return cand.resolve()
     return None
 
@@ -1398,16 +2021,19 @@ def cmd_find_release() -> int:
     rel_dir = os.environ.get("WS_RELEASE_DIR", "").strip().strip('"')
     script_dir = os.environ.get("WS_SCRIPT_DIR", "").strip().strip('"')
     orig_cwd = os.environ.get("WS_ORIG_CWD", "").strip().strip('"')
+    action = os.environ.get("WS_ACTION", "").strip().lower()
     out_file = os.environ["WS_OUT_FILE"].strip().strip('"')
+
+    check_fn = _is_valid_restore_root if action == "restore-android" else _is_valid_release_root
 
     found: Path | None = None
     if rel_dir:
-        found = _scan_release_base(Path(rel_dir))
+        found = _scan_release_base(Path(rel_dir), check_fn)
     else:
         for raw in (script_dir, orig_cwd):
             if not raw:
                 continue
-            found = _scan_release_base(Path(raw))
+            found = _scan_release_base(Path(raw), check_fn)
             if found:
                 break
     if not found:
@@ -1741,27 +2367,47 @@ def cmd_inject_pe() -> int:
     peshl = payload_dir / "winpeshl.ini"
     gptfix = repo_root / "dist" / "tools" / "WinShengGptFix.exe"
     uefiflash = repo_root / "dist" / "tools" / "WinShengUefiFlash.exe"
+    flash_uefi = os.environ.get("WS_FLASH_UEFI", "").strip().lower()
 
+    if not gptfix.is_file():
+        print(f"[ERROR] Mandatory WinShengGptFix.exe missing for WinPE boot.wim injection: {gptfix}", file=sys.stderr)
+        return 1
+    gptfix_raw = gptfix.read_bytes()
+    missing_gpt_toks = [
+        t.decode("ascii")
+        for t in (b"--verify-part", b"--verify-vol", b"--verify-single-boot", b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk")
+        if t not in gptfix_raw
+    ]
+    if missing_gpt_toks:
+        print(f"[ERROR] Outdated/incompatible WinShengGptFix.exe ({gptfix}): missing {', '.join(missing_gpt_toks)}", file=sys.stderr)
+        return 1
+    require_uefi_flash = flash_uefi in ("auto", "dualboot", "yes")
+    if require_uefi_flash and not uefiflash.is_file():
+        print(f"[ERROR] Mandatory WinShengUefiFlash.exe missing for flash_uefi={flash_uefi}: {uefiflash}", file=sys.stderr)
+        return 1
+
+    sys.path.insert(0, str(repo_root / "installer"))
+    from pe_guard import boot_index, inject_mounted, inject_wimlib, prepare_pe_boot
+    boot_idx = boot_index(boot_wim)
+    prepare_pe_boot(payload_dir)
     if use_wimlib:
-        info = subprocess.check_output([wl_exe, "info", str(boot_wim)], text=True, errors="replace")
-        boot_idx = 2 if ("Image Count:            2" in info or re.search(r"Index:\s*2\b", info)) else 1
         cmds = (
             f'add "{pe_cmd}" /WinShengPeInstall.cmd\n'
             f'add "{peshl}" /Windows/System32/winpeshl.ini\n'
+            f'add "{gptfix}" /Windows/System32/WinShengGptFix.exe\n'
         )
-        injected = ["WinShengPeInstall.cmd", "winpeshl.ini"]
-        if gptfix.is_file():
-            cmds += f'add "{gptfix}" /Windows/System32/WinShengGptFix.exe\n'
-            injected.append("WinShengGptFix.exe")
-        if uefiflash.is_file():
+        injected = ["WinShengPeInstall.cmd", "winpeshl.ini", "WinShengGptFix.exe"]
+        if require_uefi_flash or uefiflash.is_file():
+            if not uefiflash.is_file():
+                print(f"[ERROR] Mandatory WinShengUefiFlash.exe disappeared before WIMLIB update: {uefiflash}", file=sys.stderr)
+                return 1
             cmds += f'add "{uefiflash}" /Windows/System32/WinShengUefiFlash.exe\n'
             injected.append("WinShengUefiFlash.exe")
-        subprocess.run([wl_exe, "update", str(boot_wim), str(boot_idx), "--no-acls"], input=cmds, text=True, check=True)
+        inject_wimlib(repo_root, wl_exe, boot_wim, boot_idx, cmds)
+        injected.extend(["WinShengGptGuard.sys", "WinShengPeAudit.exe"])
         print(f"[OK] Injected {' + '.join(injected)} into boot.wim index {boot_idx}", flush=True)
         return 0
 
-    info = subprocess.check_output(["dism", "/English", "/Get-WimInfo", f"/WimFile:{boot_wim}"], text=True, errors="replace")
-    boot_idx = 2 if re.search(r"Index\s*:\s*2\b", info) else 1
     if mnt_dir.exists():
         _rmtree_force(mnt_dir)
     mnt_dir.mkdir(parents=True, exist_ok=True)
@@ -1774,10 +2420,10 @@ def cmd_inject_pe() -> int:
         sys32 = mnt_dir / "Windows" / "System32"
         sys32.mkdir(parents=True, exist_ok=True)
         shutil.copy2(peshl, sys32 / "winpeshl.ini")
-        if gptfix.is_file():
-            shutil.copy2(gptfix, sys32 / "WinShengGptFix.exe")
-        if uefiflash.is_file():
+        shutil.copy2(gptfix, sys32 / "WinShengGptFix.exe")
+        if require_uefi_flash or uefiflash.is_file():
             shutil.copy2(uefiflash, sys32 / "WinShengUefiFlash.exe")
+        inject_mounted(repo_root, mnt_dir)
         subprocess.run(["dism", "/English", "/Unmount-Wim", f"/MountDir:{mnt_dir}", "/Commit"], check=True)
         committed = True
         return 0
@@ -2270,6 +2916,32 @@ def cmd_build_stage() -> int:
     return 0
 
 
+def cmd_run_restore_android() -> int:
+    inst_dir = Path(os.environ["WS_INSTALLER_DIR"]).resolve()
+    restore_py = inst_dir / "restore_android.py"
+    if not restore_py.is_file():
+        print(f"[ERROR] Missing restore_android.py under {inst_dir}", flush=True)
+        return 1
+    cmd = [sys.executable, str(restore_py), "--work-dir", os.environ["WS_WORK_DIR"]]
+    boot_restore = os.environ.get("WS_BOOT_RESTORE", "").strip()
+    stock_boot = os.environ.get("WS_STOCK_BOOT", "").strip()
+    backup_gpt = os.environ.get("WS_BACKUP_GPT", "").strip()
+    wipe_userdata = os.environ.get("WS_WIPE_USERDATA", "").strip()
+    if boot_restore:
+        cmd += ["--boot-restore", boot_restore]
+    if stock_boot:
+        cmd += ["--stock-boot", stock_boot]
+    if backup_gpt:
+        cmd += ["--backup-gpt", backup_gpt]
+    if wipe_userdata:
+        cmd += ["--wipe-userdata", wipe_userdata]
+    if os.environ.get("WS_NON_INTERACTIVE") == "1":
+        cmd.append("--non-interactive")
+    if os.environ.get("WS_DRY_RUN") == "1":
+        cmd.append("--dry-run")
+    return subprocess.run(cmd, check=False).returncode
+
+
 def _main() -> int:
     subcmd = sys.argv[2].strip().lower() if len(sys.argv) > 2 else ""
     if subcmd == "find-release":
@@ -2284,6 +2956,8 @@ def _main() -> int:
         return cmd_inject_pe()
     if subcmd == "build-stage":
         return cmd_build_stage()
+    if subcmd == "run-restore-android":
+        return cmd_run_restore_android()
     raise ValueError(f"Unknown helper subcommand: {subcmd!r}")
 
 
