@@ -220,6 +220,12 @@ def main():
         adb_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / "drivers/AndroidUsb/AndroidUsb.inf", adb_dir / "AndroidUsb.inf")
 
+        if signer:
+            signer.catalog(adb_dir)
+            err = verify.verify_pkcs7_catalog(adb_dir / "AndroidUsb.cat", signer.sha256)
+            if err:
+                raise ValueError(f"AndroidUsb: {err}")
+
         tools = dist / "tools"
         source = ROOT / "drivers/NovatekTouch/tools"
         for directory, files, origin in (("pen", PEN_FILES, source),
@@ -230,7 +236,7 @@ def main():
         if args.with_tools:
             for exe in verify.NATIVE_TOOLS:
                 stage(user_pe(ROOT / "tools" / Path(exe).with_suffix(".c"), work), tools / exe)
-    print(f"[OK] Built {len(DRIVERS) + len(WDK_DRIVERS)} driver packages in {dist}")
+    print(f"[OK] Built {len(DRIVERS) + len(WDK_DRIVERS) + 1} driver packages in {dist}")
 
 
 if __name__ == "__main__":

@@ -23,3 +23,9 @@ python3 scripts/assemble_release.py --help
 Use the same certificate directory for assembly. For a disposable build, supply `--expected-cert-sha256` with the SHA-256 of `winsheng_test.cer`. Assembly signs all project PEs, rebuilds every project catalog, preserves the Microsoft Wi-Fi catalog and checks the complete package twice. A change to the Microsoft publisher certificate requires reviewing the new signed catalog and updating its pin.
 
 The `verified-installer` artifact contains the zip, its checksum and the bilingual release body. Check the zip with `shasum -a 256 -c *.zip.sha256`. Delete the temporary build directory and disposable key when done.
+
+## Deployment bundles
+
+`python scripts/prepare_win11_deploy.py --iso <path>` stages the extracted release under `dist/deploy_bundle`. It checks that the ISO exists and does not mount or copy it. Add `--pull-ci` to download the latest successful `release-ci.yml` run on this fork's `main`. The script requires the `verified-installer` artifact, compares its ZIP checksum and checks the packaged certificate against the fork pin. A disposable test build will be rejected. The previous bundle is retained under `out/deploy-backup-*` after a successful refresh.
+
+The deployment bundle includes Windows files, both UMD architectures, firmware, tools, and the three RAM profiles in `uefi/`. It is a staging directory and does not flash the tablet. The tablet updater checks files against the extracted release manifest to catch incomplete extractions. Use the published ZIP checksum to verify the original download separately.
