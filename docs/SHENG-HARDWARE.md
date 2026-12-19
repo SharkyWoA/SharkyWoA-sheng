@@ -2,11 +2,17 @@
 
 ## 12 GB 版 Windows CPU 频率测试
 
-`UEFI-sheng-12gb-cppc-test.img` 仅适用于 12 GB 版 sheng。`28ba988` 保留 DDR 识别、四通道记录和 128 MiB 的 SGVR 显存预留。选择 Windows Boot Manager 直接启动 `\EFI\Microsoft\Boot\bootmgfw.efi` 时，固件尝试安装 `SHNGCPPC` 表。日常版和安装包不启用本次 CPU 试验。刷写测试版可能影响启动或休眠，恢复可能需要另一台电脑。
+`UEFI-sheng-12gb-cppc-test.img` 仅适用于 12 GB 版 sheng。`a169d18` 保留 DDR 识别、四通道记录和 128 MiB 的 SGVR 显存预留。选择 Windows Boot Manager 直接启动 `\EFI\Microsoft\Boot\bootmgfw.efi` 时，固件尝试安装 `SHNGCPPC` 表。日常版和安装包不启用本次 CPU 试验。刷写测试版可能影响启动或休眠，恢复可能需要另一台电脑。
 
 ### 基准速度与加速档
 
-测试版为 8 个核心提供 ACPI `_CPC` v3 和 `_PSD`。设备树给出的三个域的最高档分别为 2016、2803.2、3187.2 MHz。旧版把最高档同时作为标称值。新版读取 EPSS 频率表，按照 [Linux 高通驱动的加速标志](https://github.com/torvalds/linux/blob/master/drivers/cpufreq/qcom-cpufreq-hw.c) 区分常规档和加速档，用最高常规档推算 `NominalPerformance` 和 `NominalFrequency`，保留 `HighestPerformance`。若超大核最高常规档为 2956.8 MHz，表中标称值为 2957 MHz。该推算不能代替厂商的持续性能标定。三个域中任一频率表无效或边界与设备树不符时，跳过整张表。引导调试输出中 `CPPC domain` 后两项以 100 kHz 为单位。
+测试版为 8 个核心提供 ACPI `_CPC` v3 和 `_PSD`。设备树给出的三个域的最高档分别为 2016、2803.2、3187.2 MHz。旧版把最高档同时作为标称值。新版读取 EPSS 频率表，按照 [Linux 高通驱动的加速标志](https://github.com/torvalds/linux/blob/master/drivers/cpufreq/qcom-cpufreq-hw.c) 区分常规档和加速档，用最高常规档推算 `NominalPerformance` 和 `NominalFrequency`，保留 `HighestPerformance`。若超大核最高常规档为 2956.8 MHz，表中标称值为 2957 MHz。该推算不能代替厂商的持续性能标定。引导调试输出中 `CPPC domain` 后两项以 100 kHz 为单位。
+
+实机启动 `28ba988` 后，UEFI 日志记录了 `CPPC domain 1 nominal/peak (100 kHz): 0/28032` 和 `CPPC SSDT: Unsupported`。Windows 只枚举到一张 SSDT，CPU 7 报告 2925 MHz。该次启动后，调频驱动采样覆盖了大核 20 档和超大核 21 档，频率与设备树逐项一致。启动阶段失败的具体行仍未知。
+
+`a169d18` 在单个域启动读取失败时，保留该域由设备树生成的静态标称估计值（该域最高档），继续检查其他域。日志中的 `DTB fallback` 会列出失败原因、索引和原始值。静态估计值不代表持续频率。生成表的边界或偏移无效时仍会中止安装。
+
+在管理员 PowerShell 7 中运行 `(./scripts/Get-ShengHardware.ps1 -Json -IncludeCppcBootLog | ConvertFrom-Json).CpuFrequency` 可额外读取系统 EFI 分区 `uefi_ring.log` 中的 CPPC 行。无需挂载分区。日志可能残留上次启动的内容，请结合本次启动的 SSDT 数量和事件核对。`CPPC SSDT: Success` 只说明固件安装了表，Windows 是否启用仍需检查。
 
 反馈仍依赖 Arm AMU 周期和参考计数器。引导核心缺少预期的 AMU 特性或计时器频率不为 19.2 MHz 时跳过安装。Windows 还会检查 AMU 计数器启用状态，固件不会强制开启计数器。`28ba988` 将自主模式的 `Desired` 和 `Performance Limited` 存储移到独立的保留页，以测试 Windows 的非缓存映射。它们尚未与调频驱动交换数据，Windows 不能通过它们设置频率或读取真实热限制。`SM8550Perf` 继续负责调频和温控。此试验不改电压、硬件频率表或温度阈值。事件 54 的原因还未确认。
 

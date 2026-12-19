@@ -4,6 +4,13 @@ $live = . "$PSScriptRoot/../scripts/Get-ShengHardware.ps1" -Json | ConvertFrom-J
 if (!$live.System -or !$live.Processor -or !$live.CpuFrequency) { throw 'Incomplete inventory' }
 if ($live.Memory | Where-Object { $_.PSObject.Properties['SerialNumber'] }) { throw 'Unexpected private memory data' }
 if ($live.System.Model -ne 'Pad 6S Pro 12.4' -and $live.HardwareFields.Count) { throw 'Unexpected sheng defaults' }
+$ring = @('[WIN] 2. UFS=1 SCSI=1 BLK=134 FS=8', 'unrelated data',
+    '[WIN] CPPC domain 1 DTB fallback: domain enable index=0 raw=0xFFFFFFFF',
+    '[WIN] CPPC domain 1 nominal/peak (100 kHz): 28032/28032',
+    '[WIN] CPPC SSDT: Success', '[WIN] CPPC SSDT: Unsupported')
+$lines = @(Get-ShengCppcLogLines ($ring -join "`r`r`n"))
+if ($lines.Count -ne 3 -or ($lines -join '|') -ne ($ring[2..4] -join '|')) { throw 'Unexpected CPPC firmware log' }
+if (@(Get-ShengCppcLogLines $ring[4]).Count) { throw 'Accepted unframed CPPC output' }
 $sample = @('DDR: SMEM 603 v7 MR5=0x06 type=9 ch=2 count=0', 'DDR: MR5 applied to Type 17',
     'DDR: plan kHz max=4224000 used=1 zero=1 bad=2', 'DDR: plan kHz first=4224000 last=4224000 flags=0x07')
 $mock = @{

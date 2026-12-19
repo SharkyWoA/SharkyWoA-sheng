@@ -1,7 +1,39 @@
 # Read-only inventory for sheng. Serials are private by default. Never export UUIDs, host names or network addresses.
 [CmdletBinding()]
-param([switch]$Json, [switch]$FieldsOnly, [switch]$IncludeMemorySerial)
+param([switch]$Json, [switch]$FieldsOnly, [switch]$IncludeMemorySerial, [switch]$IncludeCppcBootLog)
 $ErrorActionPreference = 'Stop'
+function Get-ShengCppcLogLines([string]$Text) {
+    # ShengFlushLogs overwrites from offset zero. Ignore any previous tail.
+    $started = $false
+    foreach ($line in $Text -split '[\r\n]+') {
+        if ($line -match '^\[WIN\] 2\. UFS=\d+ SCSI=\d+ BLK=\d+ FS=\d+$') {
+            if ($started) { break }
+            $started = $true
+        }
+        if (!$started) { continue }
+        if ($line -match '^\[WIN\] CPPC domain [0-2] (nominal/peak \(100 kHz\): \d{1,5}/\d{1,5}|DTB fallback: [a-z ]{1,32} index=\d{1,2} raw=0x[0-9a-f]{8})$') {
+            $line
+        } elseif ($line -match '^\[WIN\] CPPC SSDT: [a-z ]{1,48}$') {
+            $line
+            break
+        }
+    }
+}
+
+function Read-ShengCppcLog {
+    # Read the bounded firmware log through the existing system volume path.
+    # Never mount the ESP or expose unrelated boot messages.
+    $paths = @(Get-Partition -ErrorAction Stop | Where-Object IsSystem |
+        Select-Object -ExpandProperty AccessPaths | Where-Object { $_.StartsWith('\\?\Volume{') })
+    if ($paths.Count -ne 1) { throw 'System volume path unavailable' }
+    $file = [IO.File]::OpenRead($paths[0] + 'uefi_ring.log')
+    try {
+        if ($file.Length -gt 0x6ff0) { throw 'Unexpected ring length' }
+        $reader = [IO.StreamReader]::new($file, [Text.Encoding]::ASCII, $false)
+        try { Get-ShengCppcLogLines $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $file.Dispose() }
+}
+
 function Get-ShengCpuInventory {
     # Windows power data, firmware rating and requested EPSS votes are distinct.
     $data = [ordered]@{
@@ -445,6 +477,10 @@ $hardware = [ordered]@{
     Audio = @(Get-CimInstance Win32_SoundDevice | Select-Object Name,Manufacturer,Status)
     DevicesWithErrors = @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0' | Select-Object Name,ConfigManagerErrorCode)
     PlatformInfo = @($system.OEMStringArray | Where-Object { $_ -match '^(Platform|CPU|EPSS maximum OPP \(MHz\)|GPU|Memory|DDR|Panel|Storage interface|Wireless): ' })
+}
+if ($IncludeCppcBootLog -and $system.Model -eq 'Pad 6S Pro 12.4') {
+    try { $hardware.CpuFrequency | Add-Member NoteProperty CppcBootLog @(Read-ShengCppcLog) }
+    catch { $hardware.CpuFrequency.Notes += 'CPPC firmware log unavailable. Check ESP access.' }
 }
 $hardware.HardwareFields = @(Get-ShengFields $hardware -ShowMemorySerial:$IncludeMemorySerial)
 if ($FieldsOnly) { $hardware = [ordered]@{ HardwareFields = $hardware.HardwareFields } }
