@@ -48,6 +48,8 @@ jobs:
           bash .github/scripts/install_arm64_kit.sh
           python -m py_compile scripts/*.py installer/*.py .github/scripts/*.py
           python -m unittest discover -s tests -v
+      - name: Replay peripheral driver tests without hardware
+        run: python tests/run_driver_hosts.py clang-18 --sanitize
       - name: Check installer and storage helpers without a device
         run: |
           bash -n installer/install.sh
