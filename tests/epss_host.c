@@ -45,6 +45,7 @@ static void test_table(void) {
     PERF_EXT e={0};
     for (unsigned i=0;i<4;i++) e.epss_va[i]=&e;
     discover_epss_luts(&e);
+    /* The highest Prime row is boost-marked and remains requestable. */
     assert(e.lut_count[3]==3 && e.best_non_turbo[3]==2 && e.lut_khz[3][2]==3187200);
     assert(irq_reads==0 && writes==0);
 #ifdef IOCTL_PERF_GET_LUT

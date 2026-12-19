@@ -27,6 +27,7 @@ class TestEpss(unittest.TestCase):
             tmp = Path(tmp)
             staged = stage_perf(PERF, tmp/'src-trial', diagnostics)
             drv = (staged/'src/SM8550Perf.c').read_text(encoding='utf-8')
+            self.assertNotIn('if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;', drv)
             self.assertEqual('EPSS_REG_INTR_STATUS' in drv, diagnostics)
             self.assertNotIn('mmio_write32(ext->epss_va[d], EPSS_REG_INTR', drv)
             if diagnostics:

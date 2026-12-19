@@ -12,10 +12,11 @@ import subprocess
 
 OLD = "            if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;"
 NEW = (
-    "            /* Include boost rows in the request range. EPSS can limit the\n"
-    "             * delivered frequency according to the active core count. */"
+    "            /* Include boost-marked rows in the request range. The\n"
+    "             * delivered frequency remains subject to platform limits. */"
 )
-MARKER = "SM8550 EPSS turbo rows (core_count==1) are the official top OPPs"
+LEGACY_MARKER = "SM8550 EPSS turbo rows (core_count==1) are the official top OPPs"
+MARKER = "Include boost-marked rows in the request range."
 OLD_VER = "DriverVer   = 12/13/2026,2.3.3.0"
 NEW_VER = "DriverVer   = 12/17/2026,2.3.4.0"
 
@@ -31,10 +32,10 @@ def stage_perf(root: Path, output: Path, diagnostics: bool = False) -> Path:
     if source.count(OLD) == 1 and meta.count(OLD_VER) == 1:
         source = source.replace(OLD, NEW)
         meta = meta.replace(OLD_VER, NEW_VER)
-    elif MARKER not in source or NEW_VER not in meta or OLD in source:
+    elif (MARKER not in source and LEGACY_MARKER not in source) or NEW_VER not in meta or OLD in source:
         raise ValueError("Unexpected SM8550Perf sources or INF version")
     else:
-        source = source.replace("/* " + MARKER + "\n"
+        source = source.replace("/* " + LEGACY_MARKER + "\n"
                                 "             * (Silver 2016 / Gold 2803.2 / Prime 3187.2 MHz); include them. */",
                                 NEW.lstrip())
     (output / c.parent).mkdir(parents=True, exist_ok=True)
@@ -51,6 +52,7 @@ def stage_perf(root: Path, output: Path, diagnostics: bool = False) -> Path:
     version = "2.3.6.0" if diagnostics else "2.3.5.0"
     if ("#define IOCTL_PERF_GET_EPSS" not in final or
             ("#define IOCTL_PERF_SAMPLE_IRQ" in final) != diagnostics or
+            OLD in final or
             "," + version not in (output / inf).read_text(encoding="utf-8")):
         raise ValueError(f"Incomplete SM8550Perf {version} build inputs")
     return output
