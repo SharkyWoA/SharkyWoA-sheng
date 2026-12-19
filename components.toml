@@ -33,6 +33,6 @@ QcomWcn7850          = { repo = "SharkyWoA/QcomWcn7850",          branch = "main
 QcomAudio            = { repo = "SharkyWoA/QcomAudio",            branch = "main", role = "audio-adsp-battmgr",    submodule = "drivers/QcomAudio" }
 QcomPower            = { repo = "ZnCl2-Juenfy/QcomPower",            branch = "main", role = "power-battery-keys",    submodule = "drivers/QcomPower" }
 QcomSensors          = { repo = "SharkyWoA/QcomSensors",          branch = "main", role = "sensors-als-hall",      submodule = "drivers/QcomSensors" }
-QcomCamera           = { repo = "SharkyWoA/QcomCamera",           branch = "main", role = "camera",                submodule = "drivers/QcomCamera" }
+QcomCamera           = { repo = "ZnCl2-Juenfy/QcomCamera",           branch = "main", role = "camera",                submodule = "drivers/QcomCamera" }
 QcomIris             = { repo = "SharkyWoA/QcomIris",             branch = "main", role = "video-codec-iris",      submodule = "drivers/QcomIris" }
 QcomUsb              = { repo = "SharkyWoA/QcomUsb",              branch = "main", role = "usb-dp",                submodule = "drivers/QcomUsb" }

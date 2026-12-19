@@ -1,5 +1,5 @@
 diff --git a/Adreno740.inf b/Adreno740.inf
-index 9fe1385..29b58c6 100644
+index 9fe1385..ed41198 100644
 --- a/Adreno740.inf
 +++ b/Adreno740.inf
 @@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
@@ -7,7 +7,7 @@ index 9fe1385..29b58c6 100644
  ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
  Provider=%Provider%
 -DriverVer   = 12/18/2026,2.19.15.0
-+DriverVer   = 12/19/2026,2.19.16.0
++DriverVer   = 12/19/2026,2.19.17.0
  CatalogFile=Adreno740.cat
  PnpLockdown=1
  
@@ -35,7 +35,7 @@ index 1553284..86b2079 100644
  #define A740_BCM_TCS_COMMIT_BIT             (1u << 30)
  #define A740_BCM_TCS_VALID_BIT              (1u << 29)
 diff --git a/src/adreno740.h b/src/adreno740.h
-index c36039b..e5eeaf3 100644
+index c36039b..9325422 100644
 --- a/src/adreno740.h
 +++ b/src/adreno740.h
 @@ -271,6 +271,7 @@ VOID      HwStop(VOID);
@@ -46,16 +46,26 @@ index c36039b..e5eeaf3 100644
  ULONG     HwFaultCount(VOID);
  ULONG     HwSuspendCount(VOID);
  VOID      HwGetLastFaultInfo(A740_FAULT_INFO *Out);
+@@ -389,7 +390,8 @@ VOID     MsmRemapAllBos(VOID);
+ A740_BO *MsmBoAcquire(ULONG Name);
+ VOID     MsmBoRelease(A740_BO *Bo);
+ PVOID    MsmBoMapKernelVa(A740_BO *Bo);
+-ULONG    MsmPresentFence(A740_ALLOCATION *Al);
++ULONG    MsmScanoutFence(A740_ALLOCATION *Al, BOOLEAN *Unpublished);
++BOOLEAN  MsmWaitPresentReady(A740_ALLOCATION *Al, ULONG TimeoutMs);
+ BOOLEAN  MsmTryPresentReady(A740_ALLOCATION *Al);
+ VOID     MsmMarkRedirected(A740_BO *Bo);
+ SIZE_T   MsmShrinkPurge(SIZE_T TargetBytes);
 diff --git a/src/adreno740.rc b/src/adreno740.rc
-index 54f70ea..37a67de 100644
+index 54f70ea..5547331 100644
 --- a/src/adreno740.rc
 +++ b/src/adreno740.rc
 @@ -1,6 +1,6 @@
  1 VERSIONINFO
 -FILEVERSION     2,19,15,0
 -PRODUCTVERSION  2,19,15,0
-+FILEVERSION     2,19,16,0
-+PRODUCTVERSION  2,19,16,0
++FILEVERSION     2,19,17,0
++PRODUCTVERSION  2,19,17,0
  FILEFLAGSMASK   0x3fL
  FILEFLAGS       0x0L
  FILEOS          0x40004L
@@ -64,15 +74,262 @@ index 54f70ea..37a67de 100644
              VALUE "CompanyName",      "SharkyWoA\0"
              VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
 -            VALUE "FileVersion",      "2.19.15.0\0"
-+            VALUE "FileVersion",      "2.19.16.0\0"
++            VALUE "FileVersion",      "2.19.17.0\0"
              VALUE "InternalName",     "Adreno740.sys\0"
              VALUE "OriginalFilename", "Adreno740.sys\0"
              VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
 -            VALUE "ProductVersion",   "2.19.15.0\0"
-+            VALUE "ProductVersion",   "2.19.16.0\0"
++            VALUE "ProductVersion",   "2.19.17.0\0"
          END
      END
      BLOCK "VarFileInfo"
+diff --git a/src/ddi.c b/src/ddi.c
+index ad24b6a..5368f47 100644
+--- a/src/ddi.c
++++ b/src/ddi.c
+@@ -1606,16 +1606,8 @@ static NTSTATUS APIENTRY TgPresent(const HANDLE hContext, DXGKARG_PRESENT *A)
+         if (A->Flags.RedirectedFlip && src != NULL && src->hDeviceSpecificAllocation != NULL) {
+             A740_ALLOCATION *srcAl = (A740_ALLOCATION *)src->hDeviceSpecificAllocation;
+             if (srcAl->Bo != NULL) {
+-                ULONG waitFence = KeGetCurrentIrql() == PASSIVE_LEVEL ? MsmPresentFence(srcAl) : 0u;
+-                if (waitFence != 0u && !HwIsFenceDonePublic(waitFence)) {
+-                    static ULONG s_RedirWaitLogs = 0u;
+-                    if (!HwWaitFenceEx(waitFence, 100u, FALSE))
+-                        return HwWedged() ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_IO_TIMEOUT;
+-                    if (++s_RedirWaitLogs <= 8u) {
+-                        LogPrint("ddi: RedirectedFlip synced producer fence=%u bo=%u (%ux%u)\n",
+-                                 waitFence, srcAl->Bo->Handle, srcAl->Desc.width, srcAl->Desc.height);
+-                    }
+-                }
++                if (KeGetCurrentIrql() == PASSIVE_LEVEL && !MsmWaitPresentReady(srcAl, 100u))
++                    return HwWedged() ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_IO_TIMEOUT;
+                 MsmMarkRedirected(srcAl->Bo);
+             }
+         }
+@@ -1666,10 +1658,8 @@ static NTSTATUS APIENTRY TgPresent(const HANDLE hContext, DXGKARG_PRESENT *A)
+          * GPU frame never blocks EngThread (DWM Node 0 / Paging Node 1 / 3D-VA Node 2). */
+         if (c->Op == A740_CMD_BLT && c->Src->Bo != NULL &&
+             KeGetCurrentIrql() == PASSIVE_LEVEL) {
+-            ULONG waitFence = MsmPresentFence(c->Src);
+-            if (waitFence != 0u && !HwIsFenceDonePublic(waitFence)) {
+-                (void)HwWaitFenceEx(waitFence, 250u, FALSE);
+-            }
++            if (!MsmWaitPresentReady(c->Src, 250u))
++                return HwWedged() ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_IO_TIMEOUT;
+         }
+     }
+     if (c->Op != A740_CMD_NOP && A->pPatchLocationListOut != NULL && A->PatchLocationListOutSize >= 2u &&
+@@ -2797,7 +2787,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+     NTSTATUS st;
+ 
+     LogOpen();
+-    LogPrint("==== Adreno 740 WDDM 2.7 KMD v2.19.4.0 (VidMm BO) ====\n");
++    LogPrint("==== Adreno 740 WDDM 2.7 KMD v2.19.17.0 (VidMm BO) ====\n");
+     LogFlush();
+     MsmInit();
+ 
+diff --git a/src/disp.c b/src/disp.c
+index 16e9d08..25975cf 100644
+--- a/src/disp.c
++++ b/src/disp.c
+@@ -372,7 +372,7 @@ static BOOLEAN                  DispTryQseed4ScaledScanout(A740_ALLOCATION *Al,
+                                                            BOOLEAN AllowPassiveMap, BOOLEAN *OutAddrChanged,
+                                                            ULONG *OutFrameBefore, ULONG *OutCtlFlushBefore);
+ static BOOLEAN                  DispTryImmediateMpoCommit(LONG SnapSeq);
+-static BOOLEAN                  DispCommitMpoSnapshotPassive(ULONG *OutWaitFence);
++static BOOLEAN                  DispCommitMpoSnapshotPassive(ULONG *OutWaitFence, BOOLEAN *Unpublished);
+ 
+ /* Active VidPN topology mapping: which VidPnSourceId drives each VidPnTargetId (-1 = inactive) */
+ static volatile LONG            g_Tgt0SrcId = 0;
+@@ -3117,7 +3117,7 @@ VOID DispAllocDestroyed(A740_ALLOCATION *Al)
+     InterlockedExchange(&g_MpoLastCommittedSeq, 0);
+ 
+     if (mpoHit) {
+-        if (mpoHasRemaining && DispCommitMpoSnapshotPassive(NULL)) {
++        if (mpoHasRemaining && DispCommitMpoSnapshotPassive(NULL, NULL)) {
+             /* Wait >1 VSync (10 ms @ 120 Hz) so DPU9 latches unstaging of the destroyed plane */
+             if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
+                 LARGE_INTEGER latchDelay;
+@@ -4510,8 +4510,8 @@ static BOOLEAN DispTryImmediateDirectFlip(A740_ALLOCATION *Al, PHYSICAL_ADDRESS
+     return TRUE;
+ }
+ 
+-static ULONG DispPanelScanoutLocked(VOID);
+-static ULONG DispDpScanoutLocked(VOID);
++static ULONG DispPanelScanoutLocked(BOOLEAN *Unpublished);
++static ULONG DispDpScanoutLocked(BOOLEAN *Unpublished);
+ 
+ static VOID DispAcknowledgePanelFlip(VOID)
+ {
+@@ -4529,15 +4529,30 @@ static VOID DispRunScanout(BOOLEAN IsDpTarget)
+     volatile LONG *pending = IsDpTarget ? &g_DpScanPending : &g_ScanPending;
+     const ULONG sliceMs = 50u;
+     A740_SCAN_WAIT wait = {0};
++    ULONG pinRetries = 0u;
+ 
+     for (;;) {
+         KeWaitForSingleObject(&g_ScanLock, Executive, KernelMode, FALSE, NULL);
+         InterlockedExchange(pending, 0);
+         if (!g_DispStarted) break;
+-        ULONG fence = IsDpTarget ? DispDpScanoutLocked() : DispPanelScanoutLocked();
+-        if (!fence) break;
++        BOOLEAN unpublished = FALSE;
++        ULONG fence = IsDpTarget ? DispDpScanoutLocked(&unpublished) : DispPanelScanoutLocked(&unpublished);
++        if (unpublished) {
++            /* Rebuild all state after dropping g_ScanLock. Never program the
++             * previous image while a producer has not published its stamp. */
++            if (++pinRetries < 64u) {
++                LARGE_INTEGER delay;
++                delay.QuadPart = -2500LL;
++                InterlockedExchange(pending, 1);
++                KeReleaseMutex(&g_ScanLock, FALSE);
++                MsmNotifyScanout();
++                KeDelayExecutionThread(KernelMode, FALSE, &delay);
++                continue;
++            }
++            LogPrint("disp: producer publication timeout dp=%u\n", IsDpTarget);
++        } else if (!fence) break;
+ 
+-        int action = a740_scan_wait_next(&wait, fence, A740_CROSS_RING_SYNC_TIMEOUT_MS / sliceMs);
++        int action = unpublished ? A740_SCAN_TIMEOUT : a740_scan_wait_next(&wait, fence, A740_CROSS_RING_SYNC_TIMEOUT_MS / sliceMs);
+         if (action == A740_SCAN_TIMEOUT) {
+             /* Retire the live PresentId without programming unfinished pixels.
+              * A racing kick belongs to the next pass. */
+@@ -4574,7 +4589,7 @@ VOID DispScanoutWork(VOID)
+     if (g_DispStarted) DispRunScanout(FALSE);
+ }
+ 
+-static ULONG DispPanelScanoutLocked(VOID)
++static ULONG DispPanelScanoutLocked(BOOLEAN *Unpublished)
+ {
+     A740_ALLOCATION *al;
+     PHYSICAL_ADDRESS addr;
+@@ -4601,7 +4616,8 @@ static ULONG DispPanelScanoutLocked(VOID)
+         LARGE_INTEGER nowQpc = KeQueryPerformanceCounter(NULL);
+         LONGLONG untilQpc = InterlockedCompareExchange64(&g_ModeSwitchUntilQpc, 0, 0);
+         if (fAl != NULL && fAl->Bo != NULL) {
+-            ULONG waitFence = MsmPresentFence(fAl);
++            ULONG waitFence = MsmScanoutFence(fAl, Unpublished);
++            if (*Unpublished) return 0u;
+             if (waitFence && !HwIsFenceDonePublic(waitFence)) return waitFence;
+         }
+         if (untilQpc != 0 && nowQpc.QuadPart < untilQpc && DispIsSampledBlack(fAl)) {
+@@ -4617,7 +4633,7 @@ static ULONG DispPanelScanoutLocked(VOID)
+     /* Try full hardware SM8550 DPU 9.0 Multi-Plane Overlay commit when MPO3 is active! */
+     ULONG producer = 0u;
+     if (InterlockedCompareExchange(&g_MpoActive, 0, 0) != 0 &&
+-        DispCommitMpoSnapshotPassive(&producer)) {
++        DispCommitMpoSnapshotPassive(&producer, Unpublished)) {
+         return producer;
+     }
+     al = g_FlipAlloc;
+@@ -4625,7 +4641,8 @@ static ULONG DispPanelScanoutLocked(VOID)
+     pendingId = (ULONGLONG)InterlockedCompareExchange64(&g_MpoPendingPresentId, 0, 0);
+     if (al != NULL && g_FbVa != NULL) {
+         if (al->Bo != NULL) {
+-            ULONG waitFence = MsmPresentFence(al);
++            ULONG waitFence = MsmScanoutFence(al, Unpublished);
++            if (*Unpublished) return 0u;
+             if (waitFence && !HwIsFenceDonePublic(waitFence)) return waitFence;
+         }
+         if (InterlockedCompareExchangePointer((PVOID volatile *)&g_FlipAlloc, NULL, NULL) != al)
+@@ -5551,7 +5568,7 @@ static VOID DispDpScanoutWork(VOID)
+     if (g_DispStarted) DispRunScanout(TRUE);
+ }
+ 
+-static ULONG DispDpScanoutLocked(VOID)
++static ULONG DispDpScanoutLocked(BOOLEAN *Unpublished)
+ {
+     A740_ALLOCATION *al;
+     PHYSICAL_ADDRESS addr;
+@@ -5578,7 +5595,8 @@ static ULONG DispDpScanoutLocked(VOID)
+         ULONG srcW = al->Desc.width ? al->Desc.width : dstW;
+         ULONG srcH = al->Desc.height ? al->Desc.height : dstH;
+         if (al->Bo != NULL) {
+-            ULONG waitFence = MsmPresentFence(al);
++            ULONG waitFence = MsmScanoutFence(al, Unpublished);
++            if (*Unpublished) return 0u;
+             if (waitFence && !HwIsFenceDonePublic(waitFence)) return waitFence;
+         }
+         if (InterlockedCompareExchangePointer((PVOID volatile *)&g_DpFlipAlloc, NULL, NULL) != al)
+@@ -6730,9 +6748,7 @@ NTSTATUS DispCommitVidPn(PDXGKRNL_INTERFACE Dxgk, const DXGKARG_COMMITVIDPN *A)
+                 } else if (g_LastDirectPa != 0ULL) {
+                     A740_ALLOCATION *al = (A740_ALLOCATION *)InterlockedCompareExchangePointer((PVOID volatile *)&g_FlipAlloc, NULL, NULL);
+                     if (al != NULL && InterlockedCompareExchange(&g_FreezeInFb, 0, 0) == 0) {
+-                        ULONG producer = MsmPresentFence(al);
+-                        if (producer) (void)HwWaitFenceEx(producer, 50u, FALSE);
+-                        if (!DispIsSampledBlack(al)) {
++                        if (MsmWaitPresentReady(al, 50u) && !DispIsSampledBlack(al)) {
+                             PUCHAR src = AllocPixels(al);
+                             ULONG srcPitch = al->Desc.pitch ? al->Desc.pitch : g_PostInfo.Pitch;
+                             if (src != NULL && srcPitch >= 4u) {
+@@ -8639,18 +8655,9 @@ static VOID DispYieldMpoSnapshot(VOID)
+ 
+ /* Allocation destruction must unstage synchronously before releasing the BO.
+  * Only this caller retains the mutex while draining the remaining planes. */
+-static BOOLEAN DispWaitTeardownFence(ULONG Fence)
+-{
+-    for (ULONG ms = 0u; ms < A740_CROSS_RING_SYNC_TIMEOUT_MS; ms += 50u) {
+-        if (!g_DispStarted || g_DisplayBlank) return FALSE;
+-        if (HwWaitFenceEx(Fence, 50u, FALSE)) return TRUE;
+-    }
+-    return HwIsFenceDonePublic(Fence);
+-}
+-
+ /* TRUE handles the flip (including a deferred producer wait), FALSE allows
+  * single-plane fallback. NULL OutWaitFence is synchronous destruction only. */
+-static BOOLEAN DispCommitMpoSnapshotPassive(ULONG *OutWaitFence)
++static BOOLEAN DispCommitMpoSnapshotPassive(ULONG *OutWaitFence, BOOLEAN *Unpublished)
+ {
+     A740_MPO_LAYER_STATE snap[DPU9_MPO_MAX_PLANES];
+     A740_MPO_PLANE_IN inPlanes[DPU9_MPO_MAX_PLANES];
+@@ -8697,8 +8704,7 @@ static BOOLEAN DispCommitMpoSnapshotPassive(ULONG *OutWaitFence)
+                     newerReadyNow = FALSE;
+                     break;
+                 }
+-                ULONG wf = MsmPresentFence(snap[l].Alloc);
+-                if (wf != 0u && !HwIsFenceDonePublic(wf)) {
++                if (!MsmTryPresentReady(snap[l].Alloc)) {
+                     newerReadyNow = FALSE;
+                     break;
+                 }
+@@ -8719,15 +8725,14 @@ static BOOLEAN DispCommitMpoSnapshotPassive(ULONG *OutWaitFence)
+             if (!BoIsWc(snap[l].Alloc->Bo)) {
+                 return FALSE; /* Never scan out a non-WC cached BO on non-coherent DPU9 */
+             }
+-            ULONG waitFence = MsmPresentFence(snap[l].Alloc);
+-            if (waitFence && !HwIsFenceDonePublic(waitFence)) {
+-                /* No protected readySnap exists on this branch. Unwind the
+-                 * entire plan before waiting, on every plane and retry. */
+-                if (OutWaitFence != NULL) {
++            if (OutWaitFence == NULL) {
++                if (!MsmWaitPresentReady(snap[l].Alloc, A740_CROSS_RING_SYNC_TIMEOUT_MS)) return FALSE;
++            } else {
++                ULONG waitFence = MsmScanoutFence(snap[l].Alloc, Unpublished);
++                if (*Unpublished || (waitFence && !HwIsFenceDonePublic(waitFence))) {
+                     *OutWaitFence = waitFence;
+                     return TRUE;
+                 }
+-                if (!DispWaitTeardownFence(waitFence)) return FALSE;
+             }
+         }
+         RtlCopyMemory(readySnap, snap, sizeof(readySnap));
+diff --git a/src/eng.c b/src/eng.c
+index 245d49b..60c7ad2 100644
+--- a/src/eng.c
++++ b/src/eng.c
+@@ -227,10 +227,7 @@ static VOID Blt(const A740_CMD *C)
+         return;
+     }
+     if (C->Src->Bo != NULL) {
+-        ULONG waitFence = MsmPresentFence(C->Src);
+-        if (waitFence != 0u && !HwIsFenceDonePublic(waitFence)) {
+-            (void)HwWaitFenceEx(waitFence, 250u, FALSE);
+-        }
++        if (!MsmWaitPresentReady(C->Src, 250u)) return;
+     }
+     s = View(C->Src, C->SrcSeg, C->SrcAddr, &ms);
+     d = View(C->Dst, C->DstSeg, C->DstAddr, &md);
 diff --git a/src/hw.c b/src/hw.c
 index 125d8d3..164f11e 100644
 --- a/src/hw.c
@@ -274,15 +531,17 @@ index 125d8d3..164f11e 100644
          SleepMs(1u);
      }
 diff --git a/src/msm.c b/src/msm.c
-index 586dc4e..090d810 100644
+index 586dc4e..400c59f 100644
 --- a/src/msm.c
 +++ b/src/msm.c
-@@ -592,7 +592,7 @@ static VOID BoRemoveFromPurgeLruLocked(A740_BO *Bo)
+@@ -591,8 +591,8 @@ static VOID BoRemoveFromPurgeLruLocked(A740_BO *Bo)
+ }
  
  /* Lock-free per-BO active device ASID tracker: records every per-device A740_AS ASID
-  * that maps or submits this BO (including Turnip VM_BIND & SET_IOVA), so DIRQL-safe
+- * that maps or submits this BO (including Turnip VM_BIND & SET_IOVA), so DIRQL-safe
 - * MsmBoLastFenceFast() and PASSIVE BoMaxInFlightFenceLocked() NEVER miss in-flight GPU work
-+ * MsmBoLastFenceFast() and PASSIVE BoPendingFenceLocked() NEVER miss in-flight GPU work
++ * that maps or submits this BO (including Turnip VM_BIND & SET_IOVA), so the passive
++ * BoPendingFenceLocked() path can check outstanding GPU work
   * submitted on dev->MsmAs->Asid (which differs from dev->Process->Asid!). */
  static VOID BoTrackAsid(A740_BO *Bo, USHORT Asid)
  {
@@ -344,8 +603,7 @@ index 586dc4e..090d810 100644
 -            }
 -        }
 +        CollectAsFences(Set, v->As);
-     }
--    return waitFence;
++    }
 +}
 +
 +static ULONG PendingFence(const BO_FENCES *Set)
@@ -366,7 +624,8 @@ index 586dc4e..090d810 100644
 +        f = PendingFence(Set);
 +        if (!f) return TRUE;
 +        if (!HwWaitFence(f, 2000u) && !HwIsFenceDonePublic(f)) return FALSE;
-+    }
+     }
+-    return waitFence;
 +    return PendingFence(Set) == 0u;
 +}
 +
@@ -558,16 +817,135 @@ index 586dc4e..090d810 100644
                  }
                  waitedAsFence = TRUE;
              }
-@@ -5110,7 +5147,7 @@ static ULONG MsmReadPresentFence(A740_ALLOCATION *Al, BOOLEAN Locked)
-     BOOLEAN pinned = (BOOLEAN)(Bo->SubmitPins != 0u);
-     fence = (ULONG)InterlockedCompareExchange(&Bo->LastWriteFence, 0, 0);
-     if (!MsmExplicitProducer(&Al->Desc, Bo->Handle, Bo->Size, fence, pinned, Bo->UntrackedAccess)) {
+@@ -5098,69 +5135,82 @@ VOID MsmBoRelease(A740_BO *Bo)
+     KeReleaseMutex(&g_BoLock, FALSE);
+ }
+ 
+-static ULONG MsmBoLastFenceFast(A740_BO *Bo);
+-
+-static ULONG MsmReadPresentFence(A740_ALLOCATION *Al, BOOLEAN Locked)
++/* SubmitPins covers the gap between validation and publication of the
++ * write fence. An empty fence list in that window cannot prove readiness. */
++static ULONG MsmReadPresentFence(A740_ALLOCATION *Al, BOOLEAN Locked, BOOLEAN *Unpublished)
+ {
+-    ULONG fence;
+-    A740_BO *Bo = Al->Bo;
+-    if (!Bo) return 0u;
+-    /* Only validated presentation allocations may narrow the wait. Never
+-     * use this shortcut for freeing, unmapping, reclaim or sparse writes. */
+-    BOOLEAN pinned = (BOOLEAN)(Bo->SubmitPins != 0u);
+-    fence = (ULONG)InterlockedCompareExchange(&Bo->LastWriteFence, 0, 0);
+-    if (!MsmExplicitProducer(&Al->Desc, Bo->Handle, Bo->Size, fence, pinned, Bo->UntrackedAccess)) {
 -        fence = Locked ? BoMaxInFlightFenceLocked(Bo) : MsmBoLastFenceFast(Bo);
-+        fence = Locked ? BoPendingFenceLocked(Bo) : MsmBoLastFenceFast(Bo);
++    A740_BO *bo = Al->Bo;
++    *Unpublished = FALSE;
++    if (!bo) return 0u;
++    if (bo->SubmitPins) {
++        *Unpublished = TRUE;
++        return 0u;
      }
+-    return fence;
++    ULONG write = (ULONG)InterlockedCompareExchange(&bo->LastWriteFence, 0, 0);
++    if (MsmExplicitProducer(&Al->Desc, bo->Handle, bo->Size, write, FALSE, bo->UntrackedAccess)) {
++        if (!Locked && (bo->SubmitPins || (ULONG)InterlockedCompareExchange(&bo->LastWriteFence, 0, 0) != write))
++            *Unpublished = TRUE;
++        return write;
++    }
++    /* At DIRQL the VMA list is not safe to walk. A later completion on
++     * another ring cannot stand in for the missing producer. Defer. */
++    if (!Locked) {
++        *Unpublished = TRUE;
++        return 0u;
++    }
++    return BoPendingFenceLocked(bo);
+ }
+ 
+-ULONG MsmPresentFence(A740_ALLOCATION *Al)
++ULONG MsmScanoutFence(A740_ALLOCATION *Al, BOOLEAN *Unpublished)
+ {
+-    BOOLEAN passive = (BOOLEAN)(KeGetCurrentIrql() == PASSIVE_LEVEL);
+-    if (passive) KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
+-    ULONG fence = MsmReadPresentFence(Al, passive);
+-    if (passive) KeReleaseMutex(&g_BoLock, FALSE);
++    KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
++    ULONG fence = MsmReadPresentFence(Al, TRUE, Unpublished);
++    KeReleaseMutex(&g_BoLock, FALSE);
      return fence;
  }
-@@ -5528,12 +5565,17 @@ VOID MsmBoVidMmEvictPages(A740_BO *Bo, PVOID BackingAlloc, BOOLEAN DetachOwner)
+ 
+-/* The immediate DDI must also be nonblocking when called at PASSIVE_LEVEL.
+- * Defer contention and unpublished producer stamps to the scan worker. */
+ BOOLEAN MsmTryPresentReady(A740_ALLOCATION *Al)
+ {
+-    BOOLEAN passive = (BOOLEAN)(KeGetCurrentIrql() == PASSIVE_LEVEL);
++    BOOLEAN passive = (BOOLEAN)(KeGetCurrentIrql() == PASSIVE_LEVEL), unpublished;
+     LARGE_INTEGER zero = {0};
+     if (passive && KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS)
+         return FALSE;
+-    ULONG fence = MsmReadPresentFence(Al, passive);
+-    BOOLEAN pinned = (BOOLEAN)(Al->Bo && Al->Bo->SubmitPins);
++    ULONG fence = MsmReadPresentFence(Al, passive, &unpublished);
+     if (passive) KeReleaseMutex(&g_BoLock, FALSE);
+-    return !pinned && (!fence || HwIsFenceDonePublic(fence));
++    return !unpublished && (!fence || HwIsFenceDonePublic(fence));
+ }
+ 
+-static ULONG MsmBoLastFenceFast(A740_BO *Bo)
++/* Use one finite snapshot for a synchronous copy. Future unrelated work
++ * in the same address space must not keep extending the wait. */
++BOOLEAN MsmWaitPresentReady(A740_ALLOCATION *Al, ULONG TimeoutMs)
+ {
+-    ULONG fence;
+-    if (Bo == NULL) {
+-        return 0u;
+-    }
+-    fence = Bo->LastFence;
+-    if (Bo->OwnerAsid != 0u) {
+-        ULONG asFence = HwAsidLastFence(Bo->OwnerAsid);
+-        if (asFence != 0u && (fence == 0u || (LONG)(asFence - fence) > 0)) {
+-            fence = asFence;
+-        }
+-    }
+-    for (ULONG i = 0u; i < A740_BO_MAX_ACTIVE_ASIDS; i++) {
+-        USHORT asid = (USHORT)InterlockedCompareExchange(&Bo->ActiveAsids[i], 0, 0);
+-        if (asid != 0u) {
+-            ULONG asFence = HwAsidLastFence(asid);
+-            if (asFence != 0u && (fence == 0u || (LONG)(asFence - fence) > 0)) {
+-                fence = asFence;
+-            }
++    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return MsmTryPresentReady(Al);
++    ULONGLONG deadline = KeQueryInterruptTime() + (ULONGLONG)TimeoutMs * 10000u;
++    BO_FENCES set = {0};
++    for (;;) {
++        KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
++        A740_BO *bo = Al->Bo;
++        BOOLEAN pinned = (BOOLEAN)(bo && bo->SubmitPins);
++        if (bo && !pinned) {
++            ULONG write = (ULONG)bo->LastWriteFence;
++            if (MsmExplicitProducer(&Al->Desc, bo->Handle, bo->Size, write, FALSE, bo->UntrackedAccess))
++                set.Explicit = write;
++            else CollectBoFencesLocked(&set, bo);
+         }
+-    }
+-    return fence;
++        KeReleaseMutex(&g_BoLock, FALSE);
++        if (!pinned) break;
++        if (KeQueryInterruptTime() >= deadline || HwWedged()) return FALSE;
++        MsmSleepUs(250u);
++    }
++    for (ULONG i = 0; i < A740_NR_RINGS + A740_BO_MAX_ACTIVE_ASIDS + 2u; ++i) {
++        ULONG fence = PendingFence(&set);
++        if (!fence) return TRUE;
++        ULONGLONG now = KeQueryInterruptTime();
++        if (now >= deadline || HwWedged()) return FALSE;
++        if (!HwWaitFenceEx(fence, (ULONG)((deadline - now + 9999u) / 10000u), FALSE) &&
++            !HwIsFenceDonePublic(fence)) return FALSE;
++    }
++    return PendingFence(&set) == 0u;
+ }
+ 
+ /* Lazy KernelVa mapping for WDDM scanout/Blt BOs only (avoids burning 1.4+ GB of Kernel System PTEs
+@@ -5528,12 +5578,17 @@ VOID MsmBoVidMmEvictPages(A740_BO *Bo, PVOID BackingAlloc, BOOLEAN DetachOwner)
              KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
              continue;
          }

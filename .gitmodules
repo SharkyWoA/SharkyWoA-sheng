@@ -33,7 +33,7 @@
 	url = https://github.com/SharkyWoA/QcomSensors.git
 [submodule "drivers/QcomCamera"]
 	path = drivers/QcomCamera
-	url = https://github.com/SharkyWoA/QcomCamera.git
+	url = https://github.com/ZnCl2-Juenfy/QcomCamera.git
 [submodule "drivers/QcomIris"]
 	path = drivers/QcomIris
 	url = https://github.com/SharkyWoA/QcomIris.git

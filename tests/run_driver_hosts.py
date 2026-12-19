@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Each row specifies a test name and any implementation files it needs to link.
 CASES = {
     'NanosicKeyboard': [('backlight_hid',), ('slate_posture',), ('tablet_switch',), ('touch_smooth',)],
-    'QcomCamera': [('cam', 'src/camss_core.c')],
+    'QcomCamera': [('cam', 'src/camss_core.c'), ('raw10',)],
     'QcomAudio': [('battmgr_ucsi', 'src/qcom_battmgr_mipps.c'), ('mic_hw', 'src/qcom_mic_hw.c'),
                   ('mic_playback_concurrency',), ('spk_eq',), ('spk_vol_and_altmode', 'src/qcom_battmgr_mipps.c')],
     'QcomPower': [('qcompower_rate',), ('shengkeys_hall',)],
