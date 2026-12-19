@@ -28,6 +28,8 @@ Adreno 740 与 CPU 共用系统内存。2.19.7.0 驱动向 Windows 固定报告 
 
 2.19.10.0 将 WDDM 的 `MemoryFrequency` 和 `MaxMemoryFrequency` 都固定为 4224000000 Hz（4224 MHz），超频字段保持为 0。显存频率显示取自这台设备的 DDR 计划上限，无法反映即时负载或实际工作频率。
 
+当前分支的 2.19.16.0 沿用 2.19.15.0 的上报方式。驱动把等效传输速率写入 WDDM 频率字段，`Get-ShengHardware.ps1` 将该值列为 `Reported transfer rate`（8448 MT/s），`Reported RAM clock` 留空。`GpuMemory` 保留原始字段，便于和旧版驱动对照。
+
 SMEM 603 提供频率计划。高通 Kalama 的 `soc_sleep_stats.c` 可通过 AOP 同步各 DDR 档位的累计驻留时间，两次采样的差值可用于估算区间平均频率。当前 Windows 驱动尚未提供此接口，也未验证可读取的瞬时 DDR 时钟源。2.19.9.0 的实时和超频字段保留为 0，CPU-Z ARM64 1.06 的 Graphics 页面实测显示 0.0 MHz。WDDM 的上限字段与实时字段独立。请勿通过临时内核驱动直接探测 AMU 或内存时钟寄存器，实机测试期间发生过异常重启。
 
 ### CPU-Z ARM64 1.06 显存频率显示修正

@@ -404,8 +404,19 @@ function Get-ShengFields($Inventory, [switch]$ShowMemorySerial) {
     New-Field GPU 'GPU clock request' $request 'WDDM node 0, driver target'
     New-Field GPU 'Memory Size' $(if ($null -ne $gpu.DedicatedVideoBytes) { "$($gpu.DedicatedVideoBytes / 1MB) MiB dedicated" }) 'WDDM dedicated video memory'
     New-Field GPU 'Shared memory limit' $(if ($null -ne $gpu.SharedSystemBytes) { "$([math]::Round($gpu.SharedSystemBytes / 1GB, 2)) GiB" }) 'WDDM shared system memory limit'
-    New-Field GPU 'Reported RAM clock' $(if ($gpu.ReportedMemoryHz) { "$($gpu.ReportedMemoryHz / 1000000) MHz" }) 'WDDM, fixed display value on sheng 2.19.10 and 2.19.7'
-    New-Field GPU 'Reported RAM maximum' $(if ($gpu.ReportedMaxMemoryHz) { "$($gpu.ReportedMaxMemoryHz / 1000000) MHz" }) 'WDDM, fixed sheng limit since 2.19.9'
+    # Current sheng builds encode the effective DDR rate in WDDM frequency fields.
+    # Retain the raw WDDM values in GpuMemory for comparison with other drivers.
+    $effective = $gpu.ReportedMemoryHz -eq 8448000000L
+    $effectiveMax = $gpu.ReportedMaxMemoryHz -eq 8448000000L
+    $clock = if ($gpu.ReportedMemoryHz -gt 0 -and -not $effective) { "$($gpu.ReportedMemoryHz / 1000000) MHz" }
+    $maximum = if ($gpu.ReportedMaxMemoryHz -gt 0) {
+        if ($effectiveMax) { '8448 MT/s' } else { "$($gpu.ReportedMaxMemoryHz / 1000000) MHz" }
+    }
+    New-Field GPU 'Reported RAM clock' $clock 'WDDM frequency field, may be a fixed driver value'
+    New-Field GPU 'Reported RAM maximum' $maximum 'WDDM driver limit'
+    if ($effective) {
+        New-Field GPU 'Reported transfer rate' '8448 MT/s' 'Fixed sheng WDDM display value from the 4224 MHz plan'
+    }
     New-Field GPU 'Reported peak bandwidth' $(if ($gpu.ReportedPeakBytesPerSec) { "$($gpu.ReportedPeakBytesPerSec / 1000000000) GB/s" }) 'WDDM, theoretical'
     New-Field GPU 'Memory Type' $type 'Shared system RAM, platform label'
     New-Field GPU 'Memory Vendor' $vendor 'Shared system RAM manufacturer'

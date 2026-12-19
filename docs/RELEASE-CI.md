@@ -11,7 +11,7 @@ For a release, configure both repository secrets as base64 of the complete unenc
 
 ## Local checks
 
-Use a recursive checkout with Python 3.9+, PyYAML for workflow tests, OpenSSL, osslsigncode and LLVM (Clang, lld-link and llvm-dlltool). Camera and Audio also require the merged Windows SDK and ARM64 WDK tree. Set `WDK_ROOT` to its `c` directory containing `Include` and `Lib`. The macOS default is `~/.winsheng_wdk/c`. The Ubuntu runner provisions the NuGet packages in `.github/scripts/install_arm64_kit.sh`.
+Use a recursive checkout with Python 3.9+, PyYAML for workflow tests, tomli on Python 3.9 and 3.10, OpenSSL, osslsigncode and LLVM (Clang, lld-link and llvm-dlltool). Camera and Audio also require the merged Windows SDK and ARM64 WDK tree. Set `WDK_ROOT` to its `c` directory containing `Include` and `Lib`. The macOS default is `~/.winsheng_wdk/c`. The Ubuntu runner provisions the NuGet packages in `.github/scripts/install_arm64_kit.sh`.
 
 ```sh
 python3 -m unittest discover -s tests

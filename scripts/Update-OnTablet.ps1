@@ -32,6 +32,56 @@ function Pause-IfInteractive {
     }
 }
 
+function Get-ShengRamProfile([long]$Bytes) {
+    # Windows excludes reserved memory. Reject unavailable and implausible readings.
+    if ($Bytes -ge 6GB -and $Bytes -lt 9GB) { return '8' }
+    if ($Bytes -ge 10GB -and $Bytes -le 13.5GB) { return '12' }
+    if ($Bytes -gt 13.5GB -and $Bytes -le 16GB) { return '16' }
+    return ''
+}
+
+function Assert-ShengUpdateSource([string]$Dist, [string]$Scripts) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Scripts 'WinShengInit.ps1') -PathType Leaf)) {
+        throw 'Missing WinShengInit.ps1 in the current package.'
+    }
+    $drivers = Join-Path $Dist 'drivers'
+    if (-not (Get-ChildItem -LiteralPath $drivers -Recurse -File -Filter '*.inf' -ErrorAction Stop | Select-Object -First 1)) {
+        throw 'No driver INFs in the current package. Refusing to mirror an empty driver tree.'
+    }
+    # Check for incomplete extractions and files left over from an older release.
+    # Compare only files in trees used by the updater and top-level boot images.
+    $sums = Join-Path $Dist 'SHA256SUMS.txt'
+    if (-not (Test-Path -LiteralPath $sums -PathType Leaf)) {
+        Write-Warning 'No dist/SHA256SUMS.txt in this custom build. Cannot check release file integrity.'
+        return
+    }
+    $scope = '^(drivers|firmware|umd|umd_x86|tools|compat)/|^(UEFI-sheng[^/]*\.img|SILICIUM_UEFI[^/]*\.fd|BootShim\.Dualboot\.bin)$'
+    Write-Host '[CHECK] Verifying extracted drivers, firmware and tools against SHA256SUMS.txt...'
+    $expected = @{}
+    foreach ($line in [IO.File]::ReadAllLines($sums, [Text.Encoding]::UTF8)) {
+        if (-not $line.Trim()) { continue }
+        if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw 'Malformed dist/SHA256SUMS.txt' }
+        $name = $Matches[2]
+        $hash = $Matches[1]
+        if ($name -notmatch $scope) { continue }
+        if ($expected.ContainsKey($name)) { throw "Duplicate checksum for $name" }
+        $expected[$name] = $hash
+    }
+    $prefix = (Get-Item -LiteralPath $Dist).FullName.TrimEnd('\') + '\'
+    $total = $expected.Count
+    foreach ($file in Get-ChildItem -LiteralPath $Dist -File -Recurse -Force -ErrorAction Stop) {
+        $name = $file.FullName.Substring($prefix.Length).Replace('\','/')
+        if ($name -notmatch $scope) { continue }
+        if (-not $expected.ContainsKey($name)) { throw "Unexpected release file $name. Extract to a new folder." }
+        if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected[$name]) {
+            throw "Release checksum mismatch for $name"
+        }
+        $expected.Remove($name)
+        if ($expected.Count % 200 -eq 0) { Write-Host "[CHECK] Verified $($total - $expected.Count)/$total files" }
+    }
+    if ($expected.Count) { throw "Incomplete release. Missing $($expected.Count) files including $($expected.Keys | Select-Object -First 1)" }
+}
+
 # Ensure Administrator privileges (use Write-Host instead of terminating Write-Error so Pause-IfInteractive runs)
 $curPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $curPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -86,6 +136,15 @@ $isShengHardware = $hasPresentGpu -and $hasPresentShngAcpi -and $hasExactSmbios
 if (-not $isShengHardware) {
     Write-Host ("[ERROR] Xiaomi Pad 6S Pro (sheng) hardware verification failed (PresentQCOM0740={0}, PresentSHNG={1}, ExactSMBIOS={2})." -f $hasPresentGpu, $hasPresentShngAcpi, $hasExactSmbios) -ForegroundColor Red
     Write-Host "[ERROR] Refusing to install Xiaomi Pad 6S Pro drivers/UEFI on an unrecognized or mismatched device." -ForegroundColor Red
+    Pause-IfInteractive
+    exit 1
+}
+
+try {
+    if ($SkipUefi -and $UpdateUefi) { throw 'Cannot combine -SkipUefi and -UpdateUefi.' }
+    Assert-ShengUpdateSource $distDir $srcScripts
+} catch {
+    Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
     Pause-IfInteractive
     exit 1
 }
@@ -178,9 +237,8 @@ try {
     try {
         $memBytes = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory
         $memGiB = [math]::Round($memBytes / 1GB, 2)
-        if ($memGiB -lt 9.0) { $detectedRam = '8' }
-        elseif ($memGiB -gt 13.5) { $detectedRam = '16' }
-        else { $detectedRam = '12' }
+        $detectedRam = Get-ShengRamProfile $memBytes
+        if (-not $detectedRam) { throw 'Unknown memory profile' }
         Write-Host "Detected RAM : ${memGiB} GiB -> ${detectedRam}GB profile"
     } catch {
         Write-Host "Detected RAM : unavailable (must pass -Ram 8|12|16 if updating UEFI)"
@@ -203,6 +261,10 @@ try {
             $uefiAns = Read-Host "Also update UEFI / Dual-Boot menu for ${ramVariant}GB RAM? [y/N] (default N: drivers & tools only)"
             if ($uefiAns -match '^(y|yes)$') { $doUefi = $true }
         }
+    }
+
+    if ($doUefi -and [string]::IsNullOrWhiteSpace($ramVariant)) {
+        throw 'Unknown RAM profile. Specify -Ram 8, -Ram 12, or -Ram 16 for a firmware update.'
     }
 
     # 2. Trust signing certificates & ensure test signing is enabled BEFORE pnputil
@@ -484,6 +546,7 @@ try {
     # 4. Install/upgrade all signed drivers via pnputil (Adreno740.inf LAST so a GPU restart never interrupts other drivers)
     Write-Step "[3/6] Installing/upgrading all signed ARM64 drivers via pnputil..."
     $allInfs = @(Get-ChildItem -LiteralPath 'C:\WinSheng\drivers' -Recurse -Filter '*.inf' -File | Sort-Object FullName)
+    if (-not $allInfs.Count) { throw 'No staged driver INFs found after copying the package.' }
     $gpuInfs = @($allInfs | Where-Object { $_.Name -ieq 'Adreno740.inf' })
     $otherInfs = @($allInfs | Where-Object { $_.Name -ine 'Adreno740.inf' })
     $orderedInfs = @($otherInfs + $gpuInfs)
@@ -510,7 +573,12 @@ try {
     }
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { & pnputil /scan-devices 2>&1 | Out-Null } finally { $ErrorActionPreference = $prevEap }
+    try {
+        & pnputil /scan-devices 2>&1 | Out-Null
+        $scanRc = $LASTEXITCODE
+        if ($scanRc -eq 3010) { $needsReboot = $true }
+        elseif ($scanRc -ne 0) { $drvFailed += "pnputil /scan-devices (rc=$scanRc)" }
+    } finally { $ErrorActionPreference = $prevEap }
     Write-Host ("[DRV] Summary: installed={0}, upToDate={1}, pendingReboot={2}, failed={3}" -f $drvInstalled, $drvUpToDate, $drvReboot, $drvFailed.Count)
 
     # 5. Hand off Global\WinShengInitMutex and run WinShengInit.ps1 -NoReboot synchronously
