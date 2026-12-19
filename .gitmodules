@@ -18,7 +18,7 @@
 	url = https://github.com/SharkyWoA/SM8550Perf.git
 [submodule "drivers/QcomAudio"]
 	path = drivers/QcomAudio
-	url = https://github.com/ZnCl2-Juenfy/QcomAudio.git
+	url = https://github.com/SharkyWoA/QcomAudio.git
 [submodule "drivers/QcomPower"]
 	path = drivers/QcomPower
 	url = https://github.com/ZnCl2-Juenfy/QcomPower.git
@@ -33,7 +33,7 @@
 	url = https://github.com/SharkyWoA/QcomSensors.git
 [submodule "drivers/QcomCamera"]
 	path = drivers/QcomCamera
-	url = https://github.com/ZnCl2-Juenfy/QcomCamera.git
+	url = https://github.com/SharkyWoA/QcomCamera.git
 [submodule "drivers/QcomIris"]
 	path = drivers/QcomIris
 	url = https://github.com/SharkyWoA/QcomIris.git
