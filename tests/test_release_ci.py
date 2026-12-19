@@ -1,6 +1,8 @@
 """Offline tests for release assembly, cryptographic gates and workflow wiring."""
 from __future__ import annotations
 
+import configparser
+from fnmatch import fnmatchcase
 import hashlib
 import os
 from pathlib import Path
@@ -149,6 +151,19 @@ class Packaging(Scratch):
             self.assertEqual(download.call_args.args[2:], (spec["size"], spec["sha256"]))
             extract.assert_called_once_with(self.work / spec["filename"], self.work, "windows")
 
+    def test_manifest_matches_gitlinks(self):
+        try:
+            import tomllib
+        except ImportError:
+            import tomli as tomllib
+        modules = configparser.ConfigParser(interpolation=None)
+        modules.read(ROOT / ".gitmodules", encoding="utf-8")
+        expected = {modules[sec]["path"]: modules[sec]["url"] for sec in modules.sections()}
+        components = tomllib.loads((ROOT / "components.toml").read_text(encoding="utf-8"))["components"]
+        self.assertEqual(len(components), len(expected))
+        self.assertEqual({c["submodule"]: f"https://github.com/{c['repo']}.git"
+                          for c in components.values()}, expected)
+
     def test_build_matrix(self):
         names = {"FpcFingerprint" if n == "WinShengFpc" else n for n, _, _ in build.DRIVERS}
         names.update(build.WDK_DRIVERS)
@@ -164,6 +179,18 @@ class Workflows(unittest.TestCase):
         self.adreno = yaml.safe_load((path / "adreno740-ci.yml").read_text())
         self.release = yaml.safe_load((path / "release-ci.yml").read_text())
         self.steps = self.release["jobs"]["assemble-and-release"]["steps"]
+
+    def test_workflow_paths(self):
+        scripts = yaml.safe_load((ROOT / ".github/workflows/scripts-ci.yml").read_text(encoding="utf-8"))
+        for event in ("push", "pull_request"):
+            gpu = self.adreno[True][event]["paths"]
+            for path in ("drivers/adreno740/kmd", "drivers/adreno740/umd/opencl",
+                         "scripts/adreno740-fault-recovery.patch", "tests/test_opencl_priority.c"):
+                self.assertTrue(any(fnmatchcase(path, p) for p in gpu), path)
+            for path in ("drivers/QcomAudio", "drivers/QcomCamera", "components.toml",
+                         "installer/install.sh", "scripts/Configure-GptGuard.ps1", "tests/fixtures/sample.txt"):
+                self.assertFalse(any(fnmatchcase(path, p) for p in gpu), path)
+                self.assertTrue(any(fnmatchcase(path, p) for p in scripts[True][event]["paths"]), path)
 
     def test_artifact_contracts(self):
         self.assertIn("workflow_call", self.adreno[True])

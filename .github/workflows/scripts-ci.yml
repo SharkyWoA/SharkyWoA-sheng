@@ -4,40 +4,28 @@ on:
   push:
     branches: [main]
     paths:
+      - '.gitmodules'
+      - 'components.toml'
       - 'Update-OnTablet.bat'
-      - 'scripts/Update-OnTablet.ps1'
-      - 'scripts/WinShengInit.ps1'
-      - 'scripts/Get-ShengHardware.ps1'
-      - 'installer/install.bat'
-      - 'drivers/NovatekTouch'
-      - '.github/workflows/scripts-ci.yml'
-      - '.github/workflows/release-ci.yml'
-      - '.github/workflows/adreno740-ci.yml'
+      - '.github/workflows/*.yml'
       - '.github/scripts/**'
-      - 'scripts/*.py'
-      - 'installer/*.py'
-      - 'tests/*.py'
-      - 'tests/*.ps1'
+      - 'scripts/**'
+      - 'installer/**'
+      - 'tests/**'
       - 'kit/SM8550Kit'
       - 'drivers/**'
       - 'tools/**'
       - 'uefi/UEFI-sheng'
   pull_request:
     paths:
+      - '.gitmodules'
+      - 'components.toml'
       - 'Update-OnTablet.bat'
-      - 'scripts/Update-OnTablet.ps1'
-      - 'scripts/WinShengInit.ps1'
-      - 'scripts/Get-ShengHardware.ps1'
-      - 'installer/install.bat'
-      - 'drivers/NovatekTouch'
-      - '.github/workflows/scripts-ci.yml'
-      - '.github/workflows/release-ci.yml'
-      - '.github/workflows/adreno740-ci.yml'
+      - '.github/workflows/*.yml'
       - '.github/scripts/**'
-      - 'scripts/*.py'
-      - 'installer/*.py'
-      - 'tests/*.py'
-      - 'tests/*.ps1'
+      - 'scripts/**'
+      - 'installer/**'
+      - 'tests/**'
       - 'kit/SM8550Kit'
       - 'drivers/**'
       - 'tools/**'
@@ -56,10 +44,23 @@ jobs:
         with:
           python-version: '3.9'
       - run: |
-          python -m pip install PyYAML
+          python -m pip install PyYAML tomli
           bash .github/scripts/install_arm64_kit.sh
-          python -m py_compile scripts/{assemble_release,build_all_drivers,release_signing,verify_release_package}.py .github/scripts/*.py
+          python -m py_compile scripts/*.py installer/*.py .github/scripts/*.py
           python -m unittest discover -s tests -v
+      - name: Check installer and storage helpers without a device
+        run: |
+          bash -n installer/install.sh
+          python installer/patch_dualboot.py --self-test
+          flags=(-fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror)
+          clang-18 "${flags[@]}" tests/test_uefi_flash_host.c -o /tmp/test_uefi
+          /tmp/test_uefi
+          clang-18 "${flags[@]}" drivers/GptGuard/tests/test_gpt_guard_host.c -o /tmp/test_guard
+          /tmp/test_guard
+          clang-18 "${flags[@]}" -DAUDIT_TEST tools/WinShengPeAudit.c -o /tmp/test_audit
+          /tmp/test_audit
+          clang-18 -fsanitize=address,undefined -O1 -g -fshort-wchar tests/test_gpt_fix_host.c -o /tmp/test_fix
+          /tmp/test_fix
       - name: Build and verify signed modular packages on Linux
         run: |
           cert=$(mktemp -d)

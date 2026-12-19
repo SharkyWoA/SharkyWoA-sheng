@@ -3,8 +3,22 @@ name: Build & Test Adreno740
 on:
   push:
     branches: [main]
+    paths:
+      - '.github/workflows/adreno740-ci.yml'
+      - '.gitmodules'
+      - 'drivers/adreno740/**'
+      - 'scripts/adreno740-*.patch'
+      - 'tests/replay_adreno_fault.py'
+      - 'tests/test_opencl_priority.c'
   pull_request:
     branches: [main]
+    paths:
+      - '.github/workflows/adreno740-ci.yml'
+      - '.gitmodules'
+      - 'drivers/adreno740/**'
+      - 'scripts/adreno740-*.patch'
+      - 'tests/replay_adreno_fault.py'
+      - 'tests/test_opencl_priority.c'
   workflow_dispatch:
   workflow_call:
     secrets:
