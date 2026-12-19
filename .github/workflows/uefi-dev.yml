@@ -2,6 +2,11 @@ name: UEFI dev build
 
 on:
   workflow_dispatch:
+    inputs:
+      installer_layout:
+        description: Include the installer's DDR inventory, 128 MiB SGVR and CPU feedback
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,6 +21,8 @@ jobs:
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
       - name: Build ACPI, BootShim and Mu-Silicium DEBUG for 8, 12 and 16 GiB
+        env:
+          SHENG_SGVR_INSTALLER: ${{ inputs.installer_layout && '1' || '0' }}
         run: |
           sudo apt-get update && sudo apt-get install -y python3-yaml
           /usr/bin/python3 .github/scripts/component_build.py uefi
