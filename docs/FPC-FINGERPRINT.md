@@ -1,9 +1,6 @@
 # FPC1553 Fingerprint Driver (WinShengFpc) — Integration
 
-`components.toml` and the component table already declare `FpcFingerprint`
-(`drivers/FpcFingerprint` submodule), but the release bundle does not ship the
-built driver. This branch wires the first-boot installer so a package dropped
-into `dist/drivers/FpcFingerprint/` is installed automatically.
+Install `WinShengFpc` 1.0.50.0 and `ShengKeys` 2.3.0.2 together for Modern Standby touch wake. The release installer includes both packages. The shared callback reports a touch only. Windows Hello handles authentication.
 
 ## Package layout expected under `dist/drivers/FpcFingerprint/`
 
