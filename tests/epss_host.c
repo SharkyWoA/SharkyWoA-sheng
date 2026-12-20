@@ -30,7 +30,7 @@ static ULONG mmio_read32(volatile void *p,ULONG off){
 static void mmio_write32(volatile void *p,ULONG off,ULONG val){assert(p && off==0x320);writes++;last=val;}
 /* TYPES */
 typedef struct {
-    ULONG lut_count[4],lut_khz[4][40],best_non_turbo[4],per_core_dcvs[4],current_level[4];
+    ULONG lut_count[4],lut_khz[4][40],best_requestable[4],per_core_dcvs[4],current_level[4];
     ULONG pending_idx[4],retried[4],vote_lock,cluster_cool_st[4],prime_cap_khz,user_ceiling_pct;
     ULONG thermal_zone,cluster_temp_mc[4],max_temp_mc,in_standby,display_off,stopping,lmh_hw_khz[4];
     volatile void *epss_va[4];
@@ -46,7 +46,8 @@ static void test_table(void) {
     for (unsigned i=0;i<4;i++) e.epss_va[i]=&e;
     discover_epss_luts(&e);
     /* The highest Prime row is boost-marked and remains requestable. */
-    assert(e.lut_count[3]==3 && e.best_non_turbo[3]==2 && e.lut_khz[3][2]==3187200);
+    assert(e.lut_count[3]==3 && e.best_requestable[3]==2 && e.lut_khz[3][2]==3187200);
+    assert(compute_domain_max_idx(&e,3,100)==2);
     assert(irq_reads==0 && writes==0);
 #ifdef IOCTL_PERF_GET_LUT
     EPSS_DETAIL *p=&e.details.cpu[2];
@@ -72,9 +73,10 @@ static void test_table(void) {
 #endif
 int main(void){
     test_table();
-    PERF_EXT e={0}; e.epss_va[3]=&e; e.lut_count[3]=21;e.best_non_turbo[3]=20;
+    PERF_EXT e={0}; e.epss_va[3]=&e; e.lut_count[3]=21;e.best_requestable[3]=20;
     e.lut_khz[3][0]=595200;e.lut_khz[3][19]=2956800;e.lut_khz[3][20]=3187200;
     e.user_ceiling_pct=100;e.cluster_temp_mc[3]=e.max_temp_mc=62000;
+    assert(compute_domain_max_idx(&e,3,100)==20);
     EPSS_OBSERVATION *o=&e.report.cpu[2];vote_epss_level(&e,3,20);assert(writes==1 && last==20);
     hw=20;mult=154;
     for(int i=0;i<40;i++)observe_epss(&e,3,20,100);

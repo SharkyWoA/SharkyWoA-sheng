@@ -77,7 +77,7 @@
 +        EPSS_OBSERVATION *o = &ext->report.cpu[d-1];
 +        ULONG actual = mmio_read32(ext->epss_va[d], EPSS_REG_PERF_STATE);
 +        ULONG lval = mmio_read32(ext->epss_va[d], EPSS_REG_DOMAIN_STATE) & 0xffU;
-+        ULONG top = ext->best_non_turbo[d];  /* includes turbo rows in sheng */
++        ULONG top = ext->best_requestable[d];  /* includes turbo rows in sheng */
 +        ULONG khz = lval * EPSS_XO_KHZ;
 +        if (khz < ext->lut_khz[d][0] || khz > ext->lut_khz[d][top]) khz = 0U;
 +        o->sequence++;
@@ -214,7 +214,7 @@
  Class       = System
  ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
  Provider    = %ManufacturerName%
--DriverVer   = 12/17/2026,2.3.4.0
-+DriverVer   = 12/20/2026,2.3.5.0
+-DriverVer   = 12/20/2026,2.3.6.0
++DriverVer   = 12/20/2026,2.3.7.0
  CatalogFile = SM8550Perf.cat
  PnpLockdown = 1

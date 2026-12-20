@@ -91,7 +91,7 @@
 -        ULONG lval = mmio_read32(ext->epss_va[d], EPSS_REG_DOMAIN_STATE) & 0xffU;
 +        ULONG state = mmio_read32(ext->epss_va[d], EPSS_REG_DOMAIN_STATE);
 +        ULONG lval = state & 0xffU;
-         ULONG top = ext->best_non_turbo[d];  /* includes turbo rows in sheng */
+         ULONG top = ext->best_requestable[d];  /* includes turbo rows in sheng */
          ULONG khz = lval * EPSS_XO_KHZ;
          if (khz < ext->lut_khz[d][0] || khz > ext->lut_khz[d][top]) khz = 0U;
 @@ -601,6 +641,14 @@
@@ -116,7 +116,7 @@
 +    BOOLEAN capture = epss_take_sample(ext);
      for (uint32_t d = 1U; d < 4U; d++) {
          if (ext->lut_count[d] == 0U) continue;
-         ULONG best = ext->best_non_turbo[d];
+         ULONG best = ext->best_requestable[d];
 @@ -757,7 +806,7 @@
          }
          if (target_idx > max_idx) target_idx = max_idx;
@@ -169,7 +169,7 @@
  Class       = System
  ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
  Provider    = %ManufacturerName%
--DriverVer   = 12/20/2026,2.3.5.0
-+DriverVer   = 12/20/2026,2.3.6.0
+-DriverVer   = 12/20/2026,2.3.7.0
++DriverVer   = 12/20/2026,2.3.8.0
  CatalogFile = SM8550Perf.cat
  PnpLockdown = 1

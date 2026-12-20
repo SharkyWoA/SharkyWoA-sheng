@@ -15,10 +15,13 @@ NEW = (
     "            /* Include boost-marked rows in the request range. The\n"
     "             * delivered frequency remains subject to platform limits. */"
 )
-LEGACY_MARKER = "SM8550 EPSS turbo rows (core_count==1) are the official top OPPs"
-MARKER = "Include boost-marked rows in the request range."
+MARKERS = (
+    "Include boost-marked rows in the request range.",
+    "Keep single-core boost rows in the software request range.",
+    "SM8550 EPSS turbo rows (core_count==1) are the official top OPPs",
+)
 OLD_VER = "DriverVer   = 12/13/2026,2.3.3.0"
-NEW_VER = "DriverVer   = 12/17/2026,2.3.4.0"
+NEW_VER = "DriverVer   = 12/20/2026,2.3.6.0"
 
 
 def stage_perf(root: Path, output: Path, diagnostics: bool = False) -> Path:
@@ -29,15 +32,18 @@ def stage_perf(root: Path, output: Path, diagnostics: bool = False) -> Path:
     inf = Path("SM8550Perf.inf")
     source = (root / c).read_text(encoding="utf-8")
     meta = (root / inf).read_text(encoding="utf-8")
-    if source.count(OLD) == 1 and meta.count(OLD_VER) == 1:
+    if source.count(OLD) == 1:
         source = source.replace(OLD, NEW)
-        meta = meta.replace(OLD_VER, NEW_VER)
-    elif (MARKER not in source and LEGACY_MARKER not in source) or NEW_VER not in meta or OLD in source:
+    elif source.count(OLD) != 0:
         raise ValueError("Unexpected SM8550Perf sources or INF version")
-    else:
-        source = source.replace("/* " + LEGACY_MARKER + "\n"
-                                "             * (Silver 2016 / Gold 2803.2 / Prime 3187.2 MHz); include them. */",
-                                NEW.lstrip())
+    source = source.replace("best_non_turbo", "best_requestable")
+    if meta.count(OLD_VER) == 1:
+        meta = meta.replace(OLD_VER, NEW_VER)
+    elif NEW_VER not in meta:
+        raise ValueError("Unexpected SM8550Perf INF version")
+    if (not any(marker in source for marker in MARKERS) or OLD in source or
+            "best_non_turbo" in source or "best_requestable" not in source):
+        raise ValueError("SM8550Perf source does not expose all requestable OPPs")
     (output / c.parent).mkdir(parents=True, exist_ok=True)
     (output / c).write_bytes(source.encode())
     (output / inf).write_bytes(meta.encode())
@@ -49,7 +55,7 @@ def stage_perf(root: Path, output: Path, diagnostics: bool = False) -> Path:
         subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", diff], cwd=output,
                        env={**os.environ, "GIT_CEILING_DIRECTORIES": str(output.parent)}, check=True)
     final = (output / c).read_text(encoding="utf-8")
-    version = "2.3.6.0" if diagnostics else "2.3.5.0"
+    version = "2.3.8.0" if diagnostics else "2.3.7.0"
     if ("#define IOCTL_PERF_GET_EPSS" not in final or
             ("#define IOCTL_PERF_SAMPLE_IRQ" in final) != diagnostics or
             OLD in final or

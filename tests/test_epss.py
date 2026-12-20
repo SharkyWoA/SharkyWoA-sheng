@@ -27,8 +27,12 @@ class TestEpss(unittest.TestCase):
             tmp = Path(tmp)
             staged = stage_perf(PERF, tmp/'src-trial', diagnostics)
             drv = (staged/'src/SM8550Perf.c').read_text(encoding='utf-8')
+            self.assertNotIn('best_non_turbo', drv)
+            self.assertIn('best_requestable', drv)
             self.assertNotIn('if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;', drv)
             self.assertEqual('EPSS_REG_INTR_STATUS' in drv, diagnostics)
+            expected_version = '2.3.8.0' if diagnostics else '2.3.7.0'
+            self.assertIn(',' + expected_version, (staged/'SM8550Perf.inf').read_text(encoding='utf-8'))
             self.assertNotIn('mmio_write32(ext->epss_va[d], EPSS_REG_INTR', drv)
             if diagnostics:
                 ioctl = drv[drv.index('} else if (code == IOCTL_PERF_SAMPLE_IRQ)'):drv.index('} else if (code == IOCTL_PERF_GET_SLEEP_STATS')]
