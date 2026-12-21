@@ -8,61 +8,28 @@ permissions:
 
 jobs:
   qcomaudio-dev:
+    if: github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
-          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
+      - name: Fetch pinned sources
+        run: git submodule update --init --depth 1 drivers/QcomAudio kit/SM8550Kit
       - name: Verify QcomAudio microphone capture
         run: python3 -B -m unittest discover -s tests -p test_qcomaudio_capture.py -v
-      - name: Install Clang and the same ARM64 WDK and SDK as Adreno
+      - name: Install LLVM and the ARM64 WDK and SDK
         run: bash .github/scripts/install_arm64_kit.sh
-      - name: Replay SM8550Perf requests and hardware feedback
-        run: EPSS_CC=clang-18 python3 -B -m unittest discover -s tests -p test_epss.py -v
-      - name: Cross-compile drivers (unsigned)
+      - name: Cross-compile QcomAudio for Windows ARM64
         run: |
-          python3 scripts/build_all_drivers.py --with-tools --unsigned \
-            --wdk-root "$RUNNER_TEMP/wdk/c" --dist-dir "$RUNNER_TEMP/modular"
-      - name: Sign the QcomAudio test driver
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y osslsigncode
-          python3 - <<'PY'
-          import os
-          import shutil
-          from pathlib import Path
-          from scripts.release_signing import Signer
-
-          work = Path(os.environ["RUNNER_TEMP"])
-          pkg = work / "modular" / "drivers" / "QcomAudio"
-          out = work / "qcomaudio-dev"
-          out.mkdir(parents=True, exist_ok=True)
-          signer = Signer(work / "qca-cert", generate=True)
-          (out / "cert.sha256").write_text(signer.sha256 + "\n", encoding="ascii")
-          shutil.copyfile(pkg / "QcomAudio.inf", out / "QcomAudio.inf")
-          for sysfile in sorted(pkg.glob("*.sys")):
-              signer.sign(sysfile, out / sysfile.name)
-          signer.catalog(out)
-          print("Signed QcomAudio with", signer.sha256)
-          pkg2 = work / "modular" / "drivers" / "SM8550Perf"
-          out2 = work / "sm8550perf-dev"
-          out2.mkdir(parents=True, exist_ok=True)
-          (out2 / "cert.sha256").write_text(signer.sha256 + "\n", encoding="ascii")
-          shutil.copyfile(pkg2 / "SM8550Perf.inf", out2 / "SM8550Perf.inf")
-          for sysfile in sorted(pkg2.glob("*.sys")):
-              signer.sign(sysfile, out2 / sysfile.name)
-          signer.catalog(out2)
-          print("Signed SM8550Perf with", signer.sha256)
-          PY
+          python3 scripts/build_all_drivers.py --only QcomAudio --unsigned --wdk-root "$RUNNER_TEMP/wdk/c" --dist-dir "$RUNNER_TEMP/modular"
+      - name: Sign and verify QcomAudio with the pinned project certificate
+        env:
+          CERT_B64: ${{ secrets.WINSHENG_SIGN_CERT_V2_PEM }}
+          KEY_B64: ${{ secrets.WINSHENG_SIGN_KEY_V2_PEM }}
+        run: python3 -B -m scripts.sign_dev_driver QcomAudio
       - uses: actions/upload-artifact@v4
         with:
           name: qcomaudio-dev
           path: ${{ runner.temp }}/qcomaudio-dev/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sm8550perf-dev
-          path: ${{ runner.temp }}/sm8550perf-dev/
           if-no-files-found: error

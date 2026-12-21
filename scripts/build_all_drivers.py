@@ -184,12 +184,16 @@ def main():
     ap.add_argument("--wdk-root", type=Path, default=os.environ.get("WDK_ROOT", Path.home() / ".winsheng_wdk/c"))
     ap.add_argument("--with-tools", action="store_true")
     ap.add_argument("--unsigned", action="store_true", help="Intermediate CI inputs only, sign in assembly")
+    ap.add_argument("--only", choices=("SM8550Perf", "QcomAudio"),
+                    help="Build one standalone package without the other drivers or bundled tools")
     args = ap.parse_args()
+    if args.only and args.with_tools:
+        ap.error("--only cannot be used with --with-tools")
     for var, exe, prefix in (("WIN_CC", "clang", "opt/llvm/bin"), ("WIN_LLD", "lld-link", "bin"),
                              ("WIN_DLLTOOL", "llvm-dlltool", "opt/llvm/bin")):
         os.environ[var] = tool(var, f"/opt/homebrew/{prefix}/{exe}", exe + "-18", exe)
         print(var, os.environ[var], flush=True)
-    signer = None if args.unsigned else Signer(args.cert_dir, generate=True)
+    signer = None if args.unsigned else Signer(args.cert_dir)
     if signer:
         os.environ["OSSLSIGNCODE"] = signer.ossl
         print("OSSLSIGNCODE", signer.ossl, "certificate SHA-256", signer.sha256, flush=True)
@@ -207,6 +211,8 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         for name, patterns, imports in DRIVERS + [(n, [], []) for n in WDK_DRIVERS]:
+            if args.only and name != args.only:
+                continue
             src = ROOT / "drivers" / SOURCE_DIRS.get(name, name)
             if name == "SM8550Perf":
                 src = stage_perf(src, work / "perf-src")
@@ -236,6 +242,9 @@ def main():
                 err = verify.verify_pkcs7_catalog(target / f"{name}.cat", signer.sha256)
                 if err:
                     raise ValueError(f"{name}: {err}")
+        if args.only:
+            print(f"[OK] Built {args.only} in {dist / 'drivers' / args.only}")
+            return
         # Android ADB/Fastboot WinUSB driver: binds the in-box winusb.sys;
         # no project .sys binary. The INF is checked in under drivers/AndroidUsb.
         adb_dir = dist / "drivers" / "AndroidUsb"

@@ -34,7 +34,21 @@ class Scratch(unittest.TestCase):
 class Catalog(Scratch):
     def setUp(self):
         super().setUp()
-        self.signer = Signer(self.work / "cert", generate=True)
+        # Only the test fixture may generate a disposable key pair.
+        cert = self.work / "cert"
+        cert.mkdir()
+        pem = cert / "winsheng_test.pem"
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-sha256", "-subj", "/CN=Catalog test fixture", "-addext", "basicConstraints=CA:FALSE",
+            "-addext", "keyUsage=digitalSignature", "-addext", "extendedKeyUsage=codeSigning",
+            "-keyout", cert / "winsheng_test.key", "-out", pem,
+        ], check=True, stderr=subprocess.PIPE)
+        der = subprocess.check_output(["openssl", "x509", "-in", pem, "-outform", "DER"])
+        with self.assertRaisesRegex(ValueError, "pinned project certificate"):
+            Signer(cert)
+        with patch.object(verify, "CANONICAL_TEST_CERT_SHA256", hashlib.sha256(der).hexdigest()):
+            self.signer = Signer(cert)
         self.package = self.work / "FpcFingerprint"
         self.package.mkdir()
         self.helper = self.package / "reload_driver.bat"
@@ -220,14 +234,39 @@ class Workflows(unittest.TestCase):
 
     def test_signing_is_independent_of_publication(self):
         options = self.release[True]["workflow_dispatch"]["inputs"]
-        self.assertIs(options["sign_with_fork_certificate"]["default"], False)
+        self.assertNotIn("sign_with_fork_certificate", options)
         self.assertIs(options["publish_release"]["default"], False)
         env = self.release["jobs"]["assemble-and-release"]["env"]
         self.assertIn("github.ref == 'refs/heads/main'", env["SIGN_ARTIFACT"])
         self.assertIn("github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng'", env["SIGN_ARTIFACT"])
-        self.assertNotIn("sign_with_fork_certificate", env["PUBLISH"])
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", env["SIGN_ARTIFACT"])
+        self.assertNotIn("PUBLISH", env["SIGN_ARTIFACT"])
+        self.assertNotIn("inputs.publish_release", env["SIGN_ARTIFACT"])
         publish = next(s for s in self.steps if 'gh release create "$TAG"' in s.get("run", ""))
         self.assertEqual(publish["if"], "github.event_name == 'push' || inputs.publish_release")
+
+    def test_standalone_signing(self):
+        for name in ("SM8550Perf", "QcomAudio"):
+            with self.subTest(driver=name):
+                artifact = name.lower() + "-dev"
+                path = ROOT / ".github/workflows" / (artifact + ".yml")
+                workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+                self.assertEqual(list(workflow[True]), ["workflow_dispatch"])
+                job = workflow["jobs"][artifact]
+                self.assertIn("github.ref == 'refs/heads/main'", job["if"])
+                self.assertIn("github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng'", job["if"])
+                steps = job["steps"]
+                build_step = next(s for s in steps if "build_all_drivers.py" in s.get("run", ""))
+                self.assertIn("--only " + name + " --unsigned", build_step["run"])
+                self.assertNotIn("env", build_step)
+                signed = [s for s in steps if "WINSHENG_SIGN" in str(s)]
+                self.assertEqual(len(signed), 1)
+                self.assertIn("scripts.sign_dev_driver " + name, signed[0]["run"])
+                for key in ("CERT", "KEY"):
+                    self.assertIn("secrets.WINSHENG_SIGN_" + key + "_V2_PEM",
+                                  signed[0]["env"][key + "_B64"])
+                self.assertEqual(steps[-1]["with"]["name"], artifact)
+                self.assertTrue(steps[-1]["with"]["path"].endswith("/" + artifact + "/"))
 
     def test_installer_and_update_scripts_pin_the_release_certificate(self):
         for path in (".github/workflows/release-ci.yml", "installer/generate_payload.py",
@@ -237,8 +276,8 @@ class Workflows(unittest.TestCase):
 
     def test_publication_fails_closed(self):
         body = next(s["run"] for s in self.steps if s.get("name") == "Sign, verify and package")
-        for publish, sign, cert, key in (("true", "false", "", ""), ("true", "false", "abc", ""),
-                                         ("true", "false", "", "abc"), ("false", "true", "", "")):
+        for publish, sign, cert, key in (("true", "false", "abc", "abc"), ("true", "true", "abc", ""),
+                                         ("true", "true", "", "abc"), ("false", "true", "", "")):
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", body], capture_output=True,
                                     env={**os.environ, "PUBLISH": publish, "SIGN_ARTIFACT": sign,
                                          "CERT_B64": cert, "KEY_B64": key})

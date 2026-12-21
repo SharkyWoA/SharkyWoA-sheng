@@ -140,8 +140,8 @@
                  profile_start(ext);
                  /* Seed the boot log before handing the zone state to its sole writer. */
                  ext->max_temp_mc = update_cluster_stepwise_thermal(ext, ext->thermal_profile);
--                klog_str(&g_PerfLog, "[SM8550Perf] v2.3.9.0\r\n");
-+                klog_str(&g_PerfLog, "[SM8550Perf] v2.3.10.0\r\n");
+-                klog_str(&g_PerfLog, "[SM8550Perf] v2.3.11.0\r\n");
++                klog_str(&g_PerfLog, "[SM8550Perf] v2.3.12.0\r\n");
                  sample_and_log(ext);
                  ext->started = TRUE;
                  {
@@ -178,7 +178,7 @@
  Class       = System
  ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
  Provider    = %ManufacturerName%
--DriverVer   = 12/21/2026,2.3.9.0
-+DriverVer   = 12/21/2026,2.3.10.0
+-DriverVer   = 12/21/2026,2.3.11.0
++DriverVer   = 12/21/2026,2.3.12.0
  CatalogFile = SM8550Perf.cat
  PnpLockdown = 1

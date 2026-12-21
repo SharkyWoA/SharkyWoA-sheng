@@ -31,7 +31,7 @@ class TestEpss(unittest.TestCase):
             self.assertIn('best_requestable', drv)
             self.assertNotIn('if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;', drv)
             self.assertEqual('EPSS_REG_INTR_STATUS' in drv, diagnostics)
-            expected_version = '2.3.10.0' if diagnostics else '2.3.9.0'
+            expected_version = '2.3.12.0' if diagnostics else '2.3.11.0'
             self.assertIn('[SM8550Perf] v' + expected_version, drv)
             for header in ('sm8550_thermal_policy.h', 'sm8550_thermal_nt.h'):
                 self.assertEqual((PERF/'src'/header).read_bytes(), (staged/'src'/header).read_bytes())

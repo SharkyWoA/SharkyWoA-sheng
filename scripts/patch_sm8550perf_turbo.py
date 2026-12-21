@@ -11,16 +11,6 @@ import shutil
 from pathlib import Path
 import subprocess
 
-OLD = "            if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;"
-NEW = (
-    "            /* Include boost-marked rows in the request range. The\n"
-    "             * delivered frequency remains subject to platform limits. */"
-)
-MARKERS = (
-    "Include boost-marked rows in the request range.",
-    "Keep single-core boost rows in the software request range.",
-    "SM8550 EPSS turbo rows (core_count==1) are the official top OPPs",
-)
 UPSTREAM_VER = "DriverVer   = 12/21/2026,2.3.4.0"
 THERMAL_HEADERS = ("sm8550_thermal_policy.h", "sm8550_thermal_nt.h")
 
@@ -33,22 +23,14 @@ def stage_perf(root: Path, output: Path, diagnostics: bool = False) -> Path:
     inf = Path("SM8550Perf.inf")
     source = (root / c).read_text(encoding="utf-8")
     meta = (root / inf).read_text(encoding="utf-8")
-    if source.count(OLD) == 1:
-        source = source.replace(OLD, NEW)
-    elif source.count(OLD) != 0:
-        raise ValueError("Unexpected SM8550Perf sources or INF version")
-    source = source.replace("best_non_turbo", "best_requestable")
     if meta.count(UPSTREAM_VER) != 1:
         raise ValueError("Expected the pinned SM8550Perf 2.3.4.0 sources with thermal profiles")
-    if (not any(marker in source for marker in MARKERS) or OLD in source or
-            "best_non_turbo" in source or "best_requestable" not in source):
-        raise ValueError("SM8550Perf source does not expose all requestable OPPs")
     (output / c.parent).mkdir(parents=True, exist_ok=True)
     for header in THERMAL_HEADERS:
         shutil.copyfile(root / c.parent / header, output / c.parent / header)
     (output / c).write_bytes(source.encode())
     (output / inf).write_bytes(meta.encode())
-    patches = ["feedback"]
+    patches = ["boost", "feedback"]
     if diagnostics:
         patches.append("diagnostics")
     for patch in patches:
@@ -56,10 +38,12 @@ def stage_perf(root: Path, output: Path, diagnostics: bool = False) -> Path:
         subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=error", diff], cwd=output,
                        env={**os.environ, "GIT_CEILING_DIRECTORIES": str(output.parent)}, check=True)
     final = (output / c).read_text(encoding="utf-8")
-    version = "2.3.10.0" if diagnostics else "2.3.9.0"
+    version = "2.3.12.0" if diagnostics else "2.3.11.0"
     if ("#define IOCTL_PERF_GET_EPSS" not in final or
             ("#define IOCTL_PERF_SAMPLE_IRQ" in final) != diagnostics or
-            OLD in final or f"[SM8550Perf] v{version}" not in final or
+            "best_non_turbo" in final or "best_requestable" not in final or
+            "if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;" in final or
+            f"[SM8550Perf] v{version}" not in final or
             "," + version not in (output / inf).read_text(encoding="utf-8")):
         raise ValueError(f"Incomplete SM8550Perf {version} build inputs")
     return output
