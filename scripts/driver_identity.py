@@ -52,6 +52,14 @@ def stage_inf(src: Path, dst: Path):
     # Rank the renamed packages above the previous signed INFs. Keep
     # future upstream dates intact and only bump ties for this release.
     def version(m):
+        # v1.9.7 restores the paired pre-merge wake drivers. Rank these
+        # packages above v1.9.6 without overriding later upstream INFs.
+        recovery = {
+            ('WinShengFpc', b'12/14/2026', b'1.0.50.0'): b'1.0.50.5',
+            ('ShengKeys', b'12/19/2026', b'2.3.0.2'): b'2.3.1.4',
+        }.get((src.stem, m[2], m[3]))
+        if recovery:
+            return m[1] + b'12/22/2026,' + recovery
         date = datetime.strptime(m[2].decode(), '%m/%d/%Y')
         if date > datetime(2026, 12, 19):
             return m[0]

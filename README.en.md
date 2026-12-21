@@ -28,7 +28,7 @@ git clone --recurse-submodules https://github.com/ZnCl2-Juenfy/SharkyWoA-sheng.g
 
 ## Fingerprint wake on touch
 
-Update `WinShengFpc` 1.0.50.4 and `ShengKeys` 2.3.1.3 together. During Modern Standby, touch and hold the sensor to wake the display and let Windows Hello verify the same touch. A closed lid blocks wake outside tablet mode. If the fingerprint interrupt is already high at screen-off, the driver can rearm touch detection up to twice while power and sensor state permit.
+v1.9.7 restores the wake logic from [upstream PR #72](https://github.com/SharkyWoA/SharkyWoA-sheng/pull/72) and pairs `WinShengFpc` 1.0.50.5 with `ShengKeys` 2.3.1.4. Update both drivers together. During Modern Standby the fingerprint monitor polls for touch and the keys driver requests a display wake. Windows Hello still authenticates the user. Lid closure suppresses wake, and the existing power and volume shortcuts remain available. Device wake behavior and battery impact need hardware testing.
 
 ## License
 

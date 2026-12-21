@@ -28,6 +28,17 @@ class DriverIdentity(unittest.TestCase):
                 immutable = rb'(?im)^(?:%[^%]+%\s*=|AddService|ServiceBinary|CatalogFile|ClassGuid).*$'
                 self.assertEqual(re.findall(immutable, src.read_bytes()), re.findall(immutable, first))
 
+    def test_recovery_pair_ranks_above_196(self):
+        for name, version in [('WinShengFpc', b'1.0.50.5'), ('ShengKeys', b'2.3.1.4')]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                src = ROOT / 'drivers' / SOURCE_DIRS[name] / (name + '.inf')
+                dst = Path(tmp) / src.name
+                stage_inf(src, dst)
+                first = dst.read_bytes()
+                self.assertIn(b'12/22/2026,' + version, first)
+                stage_inf(dst, dst)
+                self.assertEqual(first, dst.read_bytes())
+
     def test_release_pin(self):
         workflow = (ROOT / '.github/workflows/release-ci.yml').read_text(encoding='utf-8')
         self.assertIn('expected=' + verify.CANONICAL_TEST_CERT_SHA256, workflow)
