@@ -43,9 +43,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
+      - uses: ./.github/scripts/arm64-kit
       - run: |
           python -m pip install PyYAML tomli
-          bash .github/scripts/install_arm64_kit.sh
           python -m py_compile scripts/*.py installer/*.py .github/scripts/*.py
           python -m unittest discover -s tests -v
       - name: Replay peripheral driver tests without hardware
@@ -63,12 +63,18 @@ jobs:
           /tmp/test_audit
           clang-18 -fsanitize=address,undefined -O1 -g -fshort-wchar tests/test_gpt_fix_host.c -o /tmp/test_fix
           /tmp/test_fix
+      - name: Test the ShengKeys flashlight with a simulated PM8550
+        run: |
+          clang-18 -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+            drivers/QcomPower/tests/test_sheng_torch_host.c -o "$RUNNER_TEMP/test_sheng_torch"
+          "$RUNNER_TEMP/test_sheng_torch"
       - name: Build and verify signed modular packages on Linux
         run: |
           cert=$(mktemp -d)
           trap 'rm -rf "$cert"' EXIT
           python scripts/build_all_drivers.py --with-tools --wdk-root "$RUNNER_TEMP/wdk/c" \
             --cert-dir "$cert" --dist-dir "$RUNNER_TEMP/smoke"
+      - run: ccache --show-stats
 
   verify-windows-bat:
     runs-on: windows-latest

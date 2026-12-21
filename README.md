@@ -24,11 +24,11 @@ git clone --recurse-submodules https://github.com/ZnCl2-Juenfy/SharkyWoA-sheng.g
 
 - **UEFI 与基础工具**：[UEFI-sheng](https://github.com/ZnCl2-Juenfy/UEFI-sheng)、[SM8550Kit](https://github.com/SharkyWoA/SM8550Kit)
 - **GPU 与显示**：[Adreno740-KMD](https://github.com/SharkyWoA/Adreno740-KMD)、[Adreno740-UMD-Mesa](https://github.com/SharkyWoA/Adreno740-UMD-Mesa)、[Adreno740-D3D11-DXVK](https://github.com/SharkyWoA/Adreno740-D3D11-DXVK)、[Adreno740-D3D12-VKD3D](https://github.com/SharkyWoA/Adreno740-D3D12-VKD3D)、[Adreno740-OpenCL](https://github.com/ZnCl2-Juenfy/Adreno740-OpenCL)
-- **驱动**：[QcomAudio](https://github.com/SharkyWoA/QcomAudio)、[QcomIris](https://github.com/SharkyWoA/QcomIris)、[QcomCamera](https://github.com/SharkyWoA/QcomCamera)、[QcomPower](https://github.com/ZnCl2-Juenfy/QcomPower)、[QcomSensors](https://github.com/SharkyWoA/QcomSensors)、[QcomUsb](https://github.com/SharkyWoA/QcomUsb)、[QcomWcn7850](https://github.com/SharkyWoA/QcomWcn7850)、[SM8550Perf](https://github.com/SharkyWoA/SM8550Perf)、[NovatekTouch](https://github.com/ZnCl2-Juenfy/NovatekTouch)、[NanosicKeyboard](https://github.com/SharkyWoA/NanosicKeyboard)、[FpcFingerprint](https://github.com/SharkyWoA/FpcFingerprint)、[GptGuard](https://github.com/SharkyWoA/GptGuard)
+- **驱动**：[QcomAudio](https://github.com/SharkyWoA/QcomAudio)、[QcomIris](https://github.com/SharkyWoA/QcomIris)、[QcomCamera](https://github.com/ZnCl2-Juenfy/QcomCamera)、[QcomPower](https://github.com/ZnCl2-Juenfy/QcomPower)、[QcomSensors](https://github.com/SharkyWoA/QcomSensors)、[QcomUsb](https://github.com/SharkyWoA/QcomUsb)、[QcomWcn7850](https://github.com/SharkyWoA/QcomWcn7850)、[SM8550Perf](https://github.com/SharkyWoA/SM8550Perf)、[NovatekTouch](https://github.com/ZnCl2-Juenfy/NovatekTouch)、[NanosicKeyboard](https://github.com/SharkyWoA/NanosicKeyboard)、[FpcFingerprint](https://github.com/SharkyWoA/FpcFingerprint)、[GptGuard](https://github.com/SharkyWoA/GptGuard)
 
 ## 指纹触摸唤醒
 
-合入上游 [PR #72](https://github.com/SharkyWoA/SharkyWoA-sheng/pull/72)。请一同更新 `WinShengFpc` 1.0.50.0 和 `ShengKeys` 2.3.0.2。现代待机息屏时，指纹驱动轮询触摸信号，按键驱动请求亮屏，解锁仍需 Windows Hello 验证。合盖期间会抑制唤醒。保留电源键和音量键组合快捷功能。实机待机功耗和唤醒效果有待验证。
+请同时更新 `WinShengFpc` 1.0.50.4 和 `ShengKeys` 2.3.1.3。现代待机息屏时，轻触并保持手指可点亮屏幕，Windows Hello 随后验证同一次触摸。非平板模式下合盖会阻止唤醒。若息屏时指纹中断已处于高电平，驱动会在供电和传感器状态允许时，最多重新启用两次触摸检测。
 
 ## 许可证
 

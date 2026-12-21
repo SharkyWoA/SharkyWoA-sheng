@@ -13,7 +13,7 @@ CASES = {
     'QcomAudio': [('battmgr_ucsi', 'src/qcom_battmgr_mipps.c'), ('mic_hw', 'src/qcom_mic_hw.c'),
                   ('mic_playback_concurrency',), ('spk_eq',), ('spk_vol_and_altmode', 'src/qcom_battmgr_mipps.c')],
     'QcomPower': [('qcompower_rate',), ('shengkeys_hall',), ('shengkeys_fpc_wake',), ('sheng_key_chords',),
-                  ('sheng_torch',)],
+                  ('shengkeys_timer',), ('sheng_torch',)],
     'QcomWcn7850': [('bt_rx_policy',)],
     'QcomUsb': [('usb_orient_policy',), ('usb_recovery_policy',)],
     'QcomSensors': [('fastrpc_listener',), ('qsh_als', 'src/qcom_adsp/QcomQrtr.c'), ('sensor_fastrpc',)],

@@ -185,7 +185,9 @@ class Workflows(unittest.TestCase):
         for event in ("push", "pull_request"):
             gpu = self.adreno[True][event]["paths"]
             for path in ("drivers/adreno740/kmd", "drivers/adreno740/umd/opencl",
-                         "scripts/adreno740-fault-recovery.patch", "tests/test_opencl_priority.c"):
+                         "scripts/adreno740-fault-recovery.patch", "tests/test_opencl_priority.c",
+                         ".github/scripts/umd-cache/action.yml", ".github/scripts/cache/action.yml",
+                         "drivers/GptGuard", "tests/test_uefi_flash_host.c", "tools/WinShengPeAudit.c"):
                 self.assertTrue(any(fnmatchcase(path, p) for p in gpu), path)
             for path in ("drivers/QcomAudio", "drivers/QcomCamera", "components.toml",
                          "installer/install.sh", "scripts/Configure-GptGuard.ps1", "tests/fixtures/sample.txt"):
@@ -204,6 +206,19 @@ class Workflows(unittest.TestCase):
         self.assertEqual(set(self.release["jobs"]["assemble-and-release"]["needs"]),
                          set(self.release["jobs"]) - {"assemble-and-release"})
 
+    def test_release_requires_patched_adreno(self):
+        self.assertNotIn("rebuild_adreno", self.release[True]["workflow_dispatch"]["inputs"])
+        self.assertNotIn("if", self.release["jobs"]["adreno740"])
+        self.assertIn("needs.adreno740.result == 'success'", self.release["jobs"]["assemble-and-release"]["if"])
+        package = next(s["run"] for s in self.steps if "scripts/assemble_release.py" in s.get("run", ""))
+        self.assertIn("--adreno-dir inputs/adreno", package)
+        for job in ("host-tests", "build-wddm-kmd-arm64"):
+            steps = self.adreno["jobs"][job]["steps"]
+            apply = next(s for s in steps if "git -C drivers/adreno740/kmd apply" in s.get("run", ""))
+            self.assertNotIn("if", apply)
+            for name in ("shared-memory", "vram-test", "fault-recovery"):
+                self.assertIn(f"scripts/adreno740-{name}.patch", apply["run"])
+
     def test_signing_is_independent_of_publication(self):
         options = self.release[True]["workflow_dispatch"]["inputs"]
         self.assertIs(options["sign_with_fork_certificate"]["default"], False)
@@ -214,6 +229,12 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("sign_with_fork_certificate", env["PUBLISH"])
         publish = next(s for s in self.steps if 'gh release create "$TAG"' in s.get("run", ""))
         self.assertEqual(publish["if"], "github.event_name == 'push' || inputs.publish_release")
+
+    def test_installer_and_update_scripts_pin_the_release_certificate(self):
+        for path in (".github/workflows/release-ci.yml", "installer/generate_payload.py",
+                     "scripts/WinShengInit.ps1", "scripts/Update-OnTablet.ps1"):
+            with self.subTest(path=path):
+                self.assertIn(verify.CANONICAL_TEST_CERT_SHA256, (ROOT / path).read_text(encoding="utf-8"))
 
     def test_publication_fails_closed(self):
         body = next(s["run"] for s in self.steps if s.get("name") == "Sign, verify and package")
