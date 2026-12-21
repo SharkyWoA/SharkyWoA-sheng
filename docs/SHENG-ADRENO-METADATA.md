@@ -19,11 +19,3 @@ This build pairs KMD 8341675 with the matching D3D11, D3D12 and Mesa updates for
 The first CP error interrupt can contain the only live SMMU translation fault. The driver latches it before clearing the status and recovers after releasing the submission locks. The log records a best-effort mapping lookup using the hardware page table and fault address. A busy lookup is inconclusive.
 
 GPU address changes and VidMm mapping updates now finish under the buffer lock. Close rechecks ownership after waiting. The software shrinker skips WILLNEED buffers with live GPU addresses because a shader can reference them indirectly. This can increase resident memory use. Explicit DONTNEED and Windows-managed eviction remain available.
-
-## 2.19.19.0 VidMm integration
-
-This build uses upstream KMD `6bac177` for VidMm residency and eviction. The fork retains fault logging and cross-ring waits, the 128 MiB reservation and the 8448 MT/s display value. CI runs the driver's `tests/test_vidmm.py` after applying all three patches to check remapping, rollback and fence ordering alongside the fault replay.
-
-## 2.19.20.0 login regression mitigation (v1.9.5)
-
-Restore the pre-merge KMD base `83416750` and its matching recovery patch while keeping the other component updates. The higher INF version supersedes 2.19.19.0. Verify PIN sign-in, desktop composition, lock and resume on hardware. A crash dump is still needed to attribute the reported APC_INDEX_MISMATCH.

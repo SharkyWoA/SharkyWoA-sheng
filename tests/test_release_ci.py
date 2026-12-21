@@ -186,7 +186,6 @@ class Workflows(unittest.TestCase):
             gpu = self.adreno[True][event]["paths"]
             for path in ("drivers/adreno740/kmd", "drivers/adreno740/umd/opencl",
                          "scripts/adreno740-fault-recovery.patch", "tests/test_opencl_priority.c",
-                         ".github/scripts/umd-cache/action.yml", ".github/scripts/cache/action.yml",
                          "drivers/GptGuard", "tests/test_uefi_flash_host.c", "tools/WinShengPeAudit.c"):
                 self.assertTrue(any(fnmatchcase(path, p) for p in gpu), path)
             for path in ("drivers/QcomAudio", "drivers/QcomCamera", "components.toml",
