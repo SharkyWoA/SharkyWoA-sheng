@@ -28,7 +28,7 @@ git clone --recurse-submodules https://github.com/ZnCl2-Juenfy/SharkyWoA-sheng.g
 
 ## 指纹触摸唤醒
 
-合入上游 [PR #72](https://github.com/SharkyWoA/SharkyWoA-sheng/pull/72)。请一同更新 `WinShengFpc` 1.0.50.5 和 `ShengKeys` 2.3.1.4。现代待机息屏时，指纹驱动轮询触摸信号，按键驱动请求亮屏，解锁仍需 Windows Hello 验证。合盖期间会抑制唤醒。保留电源键和音量键组合快捷功能。实机待机功耗和唤醒效果有待验证。
+请同时更新 `WinShengFpc` 1.0.50.6 和 `ShengKeys` 2.3.1.5。现代待机息屏时，轻触并保持手指可点亮屏幕，Windows Hello 随后验证同一次触摸。非平板模式下合盖会阻止唤醒。若息屏时指纹中断已处于高电平，驱动会在供电和传感器状态允许时，最多重新启用两次触摸检测。
 
 ## 许可证
 

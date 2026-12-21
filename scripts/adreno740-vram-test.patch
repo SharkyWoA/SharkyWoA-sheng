@@ -1,5 +1,5 @@
 diff --git a/Adreno740.inf b/Adreno740.inf
-index 019037f..2c208ba 100644
+index 7b3bb2d..6f1cc03 100644
 --- a/Adreno740.inf
 +++ b/Adreno740.inf
 @@ -88,11 +88,12 @@ HKR,,OpenGLFlagsWoW,0x00010001,0x00000003
@@ -34,10 +34,10 @@ index 7146803..f04c974 100644
 -#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * 2ULL * (64ULL / 8ULL))
 +#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * (64ULL / 8ULL))
 diff --git a/src/adreno740.h b/src/adreno740.h
-index 13699f1..aefe59e 100644
+index 2424297..c964a4c 100644
 --- a/src/adreno740.h
 +++ b/src/adreno740.h
-@@ -201,6 +201,7 @@ typedef struct _A740_ADAPTER {
+@@ -204,6 +204,7 @@ typedef struct _A740_ADAPTER {
      PDEVICE_OBJECT    Pdo;
      DXGKRNL_INTERFACE Dxgk;
      BOOLEAN           Started;
@@ -46,11 +46,11 @@ index 13699f1..aefe59e 100644
      ULONG             LastCompletedFence[A740_NUM_NODES];
  } A740_ADAPTER;
 diff --git a/src/ddi.c b/src/ddi.c
-index 303667f..c2ab69c 100644
+index fc6db03..38d9e93 100644
 --- a/src/ddi.c
 +++ b/src/ddi.c
-@@ -5,6 +5,9 @@
- #include "adreno740.h"
+@@ -6,6 +6,9 @@
+ #include "disp_cursor.h"
  #include "disp_mpo.h"
  #include "a740_memory.h"
 +#include <aux_klib.h>
@@ -59,7 +59,7 @@ index 303667f..c2ab69c 100644
  
  /* Official WDK 10.0.26100 structs from d3dkmdt.h (DXGK_NODE_PERFDATA, DXGK_ADAPTER_PERFDATA,
   * DXGK_ADAPTER_PERFDATACAPS, DXGK_GPUVERSION) — zero hand-packed layout mismatches! */
-@@ -245,6 +248,82 @@ static NTSTATUS TgAddDevice(const PDEVICE_OBJECT Pdo, PVOID *Ctx)
+@@ -246,6 +249,82 @@ static NTSTATUS TgAddDevice(const PDEVICE_OBJECT Pdo, PVOID *Ctx)
      return STATUS_SUCCESS;
  }
  
@@ -142,7 +142,7 @@ index 303667f..c2ab69c 100644
  static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGKRNL_INTERFACE Dxgk,
                                PULONG NumSources, PULONG NumChildren)
  {
-@@ -276,6 +355,9 @@ static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGK
+@@ -277,6 +356,9 @@ static NTSTATUS TgStartDevice(const PVOID Ctx, PDXGK_START_INFO StartInfo, PDXGK
          *NumSources = 2;
          *NumChildren = 2;
      }
@@ -152,7 +152,7 @@ index 303667f..c2ab69c 100644
      a->Started = TRUE;
      LogPrint("StartDevice: Adreno 740 WDDM 2.7 Full Display+3D GpuMmu adapter ready (NumSources=%u NumChildren=%u)\n",
               *NumSources, *NumChildren);
-@@ -289,6 +371,7 @@ static NTSTATUS TgStopDevice(const PVOID Ctx)
+@@ -290,6 +372,7 @@ static NTSTATUS TgStopDevice(const PVOID Ctx)
  
      LogPrint("StopDevice\n");
      if (a != NULL) {
@@ -160,7 +160,7 @@ index 303667f..c2ab69c 100644
          a->Started = FALSE;
      }
      HwBindInterruptLock(NULL);
-@@ -491,12 +574,17 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -500,12 +583,17 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
          if (Q->OutputDataSize < sizeof(*s)) {
              return STATUS_BUFFER_TOO_SMALL;
          }
@@ -184,7 +184,7 @@ index 303667f..c2ab69c 100644
          }
          s->PagingBufferSegmentId = 0;
          s->PagingBufferSize = 16 * PAGE_SIZE;
-@@ -510,6 +598,15 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -519,6 +607,15 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
              d[0].Flags.Aperture = TRUE;
              d[0].Flags.CacheCoherent = TRUE;
              d[0].Flags.DirectFlip = TRUE;
@@ -200,7 +200,7 @@ index 303667f..c2ab69c 100644
          }
          return STATUS_SUCCESS;
      }
-@@ -626,7 +723,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -635,7 +732,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
          }
          RtlZeroMemory(gv, Q->OutputDataSize);
          RtlStringCbCopyW(gv->BiosVersion, sizeof(gv->BiosVersion), L"A740.4001.0018");

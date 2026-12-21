@@ -28,8 +28,8 @@ class DriverIdentity(unittest.TestCase):
                 immutable = rb'(?im)^(?:%[^%]+%\s*=|AddService|ServiceBinary|CatalogFile|ClassGuid).*$'
                 self.assertEqual(re.findall(immutable, src.read_bytes()), re.findall(immutable, first))
 
-    def test_recovery_pair_ranks_above_196(self):
-        for name, version in [('WinShengFpc', b'1.0.50.5'), ('ShengKeys', b'2.3.1.4')]:
+    def test_wake_pair_ranks_above_197_recovery(self):
+        for name, version in [('WinShengFpc', b'1.0.50.6'), ('ShengKeys', b'2.3.1.5')]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / 'drivers' / SOURCE_DIRS[name] / (name + '.inf')
                 dst = Path(tmp) / src.name

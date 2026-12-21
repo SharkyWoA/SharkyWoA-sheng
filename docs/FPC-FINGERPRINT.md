@@ -1,6 +1,8 @@
 # FPC1553 Fingerprint Driver (WinShengFpc) — Integration
 
-Install `WinShengFpc` 1.0.50.5 and `ShengKeys` 2.3.1.4 together for Modern Standby touch wake. The release installer includes both packages. The shared callback reports a touch only. Windows Hello handles authentication.
+Install `WinShengFpc` 1.0.50.6 and `ShengKeys` 2.3.1.5 together for Modern Standby touch wake. The release installer includes both packages. Both drivers use identical copies of `src/WinShengFpcWakeIpc.h`. The `\Callback\ShengFpcWake` callback reports a touch only. Windows Hello verifies the finger if it remains on the sensor.
+
+If the interrupt is already high at screen-off, the driver can rearm detection at 400 and 1200 ms while the sensor remains powered and available. It waits for a stable release before accepting a new touch. See [wake diagnostics](../drivers/FpcFingerprint/docs/wake.md) for timing and power constraints.
 
 ## Package layout expected under `dist/drivers/FpcFingerprint/`
 

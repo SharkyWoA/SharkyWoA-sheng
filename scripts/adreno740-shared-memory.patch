@@ -12,18 +12,18 @@ index 0000000..7146803
 +#define A740_DDR_REPORTED_HZ A740_DDR_MAX_HZ
 +#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * 2ULL * (64ULL / 8ULL))
 diff --git a/src/ddi.c b/src/ddi.c
-index e62fb37..303667f 100644
+index fc6334b..fc6db03 100644
 --- a/src/ddi.c
 +++ b/src/ddi.c
-@@ -4,6 +4,7 @@
-  */
+@@ -5,6 +5,7 @@
  #include "adreno740.h"
+ #include "disp_cursor.h"
  #include "disp_mpo.h"
 +#include "a740_memory.h"
 
  /* Official WDK 10.0.26100 structs from d3dkmdt.h (DXGK_NODE_PERFDATA, DXGK_ADAPTER_PERFDATA,
   * DXGK_ADAPTER_PERFDATACAPS, DXGK_GPUVERSION) — zero hand-packed layout mismatches! */
-@@ -597,9 +598,8 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -606,9 +607,8 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
              return STATUS_BUFFER_TOO_SMALL;
          }
          RtlZeroMemory(ap, Q->OutputDataSize);
@@ -35,7 +35,7 @@ index e62fb37..303667f 100644
          ap->Power = (HwCurrentFState() == 0u) ? 3500u : (HwCurrentFState() == 1u ? 800u : 150u);
 
          ULONG temp = HwReadTsens();
-@@ -614,7 +614,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+@@ -623,7 +623,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
              return STATUS_BUFFER_TOO_SMALL;
          }
          RtlZeroMemory(pc, Q->OutputDataSize);

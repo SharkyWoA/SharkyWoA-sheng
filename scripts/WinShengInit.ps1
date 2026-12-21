@@ -1360,6 +1360,10 @@ try {
     if ($script:CertTrustFailed) {
         Write-Ckpt "STEP5B_PNPUTIL_BLOCKED_CERT"
         Write-Warning "[ERROR][DRV] Skipping pnputil driver install because canonical certificate verification failed."
+    } elseif ($CallerHoldsUpdateMutex) {
+        # Update-OnTablet already handled the other drivers. A wildcard install
+        # here would rebind Adreno before the updater finishes staging UEFI.
+        Write-Ckpt "STEP5B_PNPUTIL_SKIP updater=1 prob=$($probDevs.Count)"
     } elseif ($probDevs.Count -gt 0) {
         if (-not (Test-Path -LiteralPath 'C:\WinSheng\drivers' -PathType Container)) { throw 'Missing staged drivers' }
         Write-Ckpt "STEP5B_PNPUTIL_RUN prob=$($probDevs.Count)"

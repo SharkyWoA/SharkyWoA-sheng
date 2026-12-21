@@ -89,6 +89,19 @@ static int take_lock(LARGE_INTEGER *timeout) {
     locked=1; return 0;
 }
 static void release_lock(void) { assert(locked); locked=0; }
+static A740_BO *paging, *reopen_bo;
+static BO_OWN *reopen_owner;
+static void BoLockVidMmVmasLocked(A740_BO *bo) {
+    assert(locked && !paging && bo->VidMmBacked); paging=bo; ++bo->Refs;
+}
+static int BoUnlockVidMmVmasLocked(A740_BO *bo) {
+    assert(locked && paging==bo); paging=NULL; return --bo->Refs!=0;
+}
+static void BoFreeLocked(A740_BO *bo, int force) { assert(!bo->Refs && !force); }
+static void BoUnmapDetachedVmas(PLIST_ENTRY list, ULONG size) {
+    assert(!locked && paging && size==paging->Size && !IsListEmpty(list));
+    RemoveEntryList(list->Flink);
+}
 static int MsmExplicitProducer(int *d, ULONG h, ULONG sz, ULONG w, int pin, int untracked) {
     return *d && h && sz && w && !pin && !untracked;
 }
@@ -96,6 +109,11 @@ static ULONGLONG KeQueryInterruptTime(void) { return ticks; }
 static int HwWedged(void) { return 0; }
 static void MsmSleepUs(ULONG us) {
     assert(!locked); ticks+=us*10u;
+    if (reopen_bo) {
+        assert(paging==reopen_bo && reopen_bo->SubmitPins==1);
+        InsertTailList(&reopen_bo->Owners,&reopen_owner->BoLink);
+        reopen_bo->SubmitPins=0; reopen_bo=NULL;
+    }
     if (publish) { publish->LastWriteFence=888; publish->SubmitPins=0; publish=NULL; }
 }
 static int HwWaitFenceEx(ULONG f, ULONG ms, int reset) {
@@ -110,6 +128,7 @@ static void vma_cases(void) {
     A740_BO_VMA v={.As=&a,.Iova=bo.Iova,.PtesMapped=1};
     BO_OWN open={.Owner=&a};
     LIST_ENTRY out;
+    InitializeListHead(&out);
     InitializeListHead(&bo.Vmas); InitializeListHead(&bo.Maps); InitializeListHead(&bo.Owners);
     InitializeListHead(&g_Bos); InsertTailList(&g_Bos,&bo.Link);
     assert(BoCanEvictLocked(&bo,5000,100));
@@ -128,11 +147,18 @@ static void vma_cases(void) {
     MsmLogFaultVma(a.ttbr,v.Iova+bo.Size); assert(strstr(log_line,"not found"));
     contended=1; MsmLogFaultVma(a.ttbr,v.Iova); assert(strstr(log_line,"busy")); contended=0;
     assert(!OwnHasAnyProcessLocked(&a,&bo));
-    InsertTailList(&bo.Owners,&open.BoLink); /* re-open while close drops g_BoLock */
-    BoDetachAsVmaLocked(&a,&bo,&a,&out);
+    take_lock(NULL);
+    bo.VidMmBacked=1; bo.SubmitPins=1; reopen_bo=&bo; reopen_owner=&open;
+    assert(BoDetachAsVmaLocked(&a,&bo,&a,&out));
+    assert(!reopen_bo && !paging && bo.Refs==1 && locked);
     assert(IsListEmpty(&out) && BoFindVmaLocked(&bo,&a)==&v && bo.Iova==v.Iova);
     open.Owner=&other;
-    BoDetachAsVmaLocked(&a,&bo,&a,&out);
+    assert(BoDetachAsVmaLocked(&a,&bo,&a,&out));
+    assert(!paging && bo.Refs==1 && locked && IsListEmpty(&out) && IsListEmpty(&bo.Vmas));
+    bo.VidMmBacked=0; bo.Iova=v.Iova; bo.PrimaryAs=&a;
+    InsertTailList(&bo.Vmas,&v.Link);
+    assert(BoDetachAsVmaLocked(&a,&bo,&a,&out));
+    release_lock();
     assert(out.Flink==&v.Link && !bo.Iova && !bo.PrimaryAs && BoCanEvictLocked(&bo,5000,100));
     RemoveEntryList(&bo.Link);
     puts("PASS: CP-first fault, VMA lookup, idle eviction exclusions and shared BO reopen");
@@ -143,6 +169,7 @@ static int extend(ULONG irq, ULONG retry) {
 }
 int main(void) {
     vma_cases();
+    ticks=0;
     int fault=A740TranslationFault(0x800000,0x80000402);
     assert(fault && !A740TranslationFault(0x800000,0x400));
     assert(!A740TranslationFault(0x100000,0x80000402));
@@ -238,7 +265,8 @@ def main():
         present = msm[msm.index('static ULONG MsmReadPresentFence'):msm.index('/* Lazy KernelVa')]
         functions = []
         for signature in ('static A740_BO_VMA *BoFindVmaLocked(', 'static BOOLEAN OwnHasAnyProcessLocked(',
-                          'static VOID BoDetachAsVmaLocked(', 'static BOOLEAN BoHasEvictableStorageLocked(',
+                          'static BOOLEAN BoWaitInFlightLocked(', 'static BOOLEAN BoDetachAsVmaLocked(',
+                          'static BOOLEAN BoHasEvictableStorageLocked(',
                           'static BOOLEAN BoCanEvictLocked(', 'VOID MsmLogFaultVma('):
             pos = msm.index(signature)
             functions.append(msm[pos:msm.index('\n}', pos) + 2] + '\n')

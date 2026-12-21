@@ -9,6 +9,20 @@ foreach ($name in 'Get-ShengRamProfile', 'Assert-ShengUpdateSource') {
     $fn = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
 }
+
+# Exercise only the return-code check. No driver install or reboot runs in this test.
+$gate = $ast.Find({param($node)
+    $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+    $node.Value.StartsWith(' & set "rc=!errorlevel!"')
+}, $true).Value
+if (-not $gate -or $gate -match 'pnputil|shutdown') { throw 'Missing detached GPU result check' }
+foreach ($rc in 0, 259, 3010, 1, 5, 87) {
+    $cmd = "cmd.exe /d /c exit $rc" + $gate + ' & echo OK'
+    $out = & cmd.exe /d /v:on /c $cmd
+    if (($out -eq 'OK') -xor ($rc -in 0, 259, 3010)) { throw "Unexpected GPU reboot decision for rc=$rc" }
+}
+Write-Host 'PASS deferred GPU install result handling'
+
 foreach ($size in 0, 1, 5, 9.5, 24) {
     if (Get-ShengRamProfile ($size * 1GB)) { throw "Unexpected RAM profile for $size GiB" }
 }

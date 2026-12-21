@@ -19,3 +19,9 @@ This build pairs KMD 8341675 with the matching D3D11, D3D12 and Mesa updates for
 The first CP error interrupt can contain the only live SMMU translation fault. The driver latches it before clearing the status and recovers after releasing the submission locks. The log records a best-effort mapping lookup using the hardware page table and fault address. A busy lookup is inconclusive.
 
 GPU address changes and VidMm mapping updates now finish under the buffer lock. Close rechecks ownership after waiting. The software shrinker skips WILLNEED buffers with live GPU addresses because a shader can reference them indirectly. This can increase resident memory use. Explicit DONTNEED and Windows-managed eviction remain available.
+
+## 2.19.22.0 display and VidMm integration
+
+The package pairs upstream Adreno740-KMD 69cff96 with the MDSS interrupt in the updated UEFI. The driver falls back to a software timer when hardware VSYNC is unavailable. The 128 MiB reservation and the 8448 MT/s memory reporting setting are unchanged.
+
+Clearing a GPU address in GemInfo now holds the detached mapping's address-space reference until the common cleanup releases both mutexes and the temporary buffer reference. The VidMm host test checks the lock and reference counts after the call. A hardware login test is still needed to verify the earlier APC_INDEX_MISMATCH report.

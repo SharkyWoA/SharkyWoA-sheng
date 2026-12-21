@@ -510,15 +510,20 @@ try {
         }
     }
 
-    # 4. Install/upgrade all signed drivers via pnputil (Adreno740.inf LAST so a GPU restart never interrupts other drivers)
+    # 4. Install/upgrade all signed drivers via pnputil.
+    #    IMPORTANT: Stage Adreno740.inf WITHOUT /install during step [3/6] because restarting the
+    #    live display driver mid-session triggers DXGI_ERROR_DEVICE_REMOVED, crashing Explorer and
+    #    Windows Terminal (aborting this script before WinShengInit.ps1 / UEFI update run).
+    #    The deferred /install runs in a detached Win32_Process right after all steps & logs finish.
     Write-Step "[3/6] Installing/upgrading all signed ARM64 drivers via pnputil..."
     $allInfs = @(Get-ChildItem -LiteralPath 'C:\WinSheng\drivers' -Recurse -Filter '*.inf' -File | Sort-Object FullName)
     if (-not $allInfs.Count) { throw 'No staged driver INFs found after copying the package.' }
     $gpuInfs = @($allInfs | Where-Object { $_.Name -ieq 'Adreno740.inf' })
     $otherInfs = @($allInfs | Where-Object { $_.Name -ine 'Adreno740.inf' })
-    $orderedInfs = @($otherInfs + $gpuInfs)
+    if ($gpuInfs.Count -gt 1) { throw "Ambiguous Adreno740 driver package" }
+    $deferredGpuInf = $null
 
-    foreach ($inf in $orderedInfs) {
+    foreach ($inf in $otherInfs) {
         $rel = $inf.FullName.Substring('C:\WinSheng\drivers\'.Length)
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
@@ -536,6 +541,42 @@ try {
                 $drvFailed += "$rel (rc=$rc)"
                 Write-Warning ("[WARN]   {0} failed rc={1}: {2}" -f $rel, $rc, (($out | Select-Object -First 4) -join ' | '))
             }
+        }
+    }
+    foreach ($inf in $gpuInfs) {
+        $rel = $inf.FullName.Substring('C:\WinSheng\drivers\'.Length)
+        $infVer = $null
+        try {
+            $dvLine = Select-String -LiteralPath $inf.FullName -Pattern '^\s*DriverVer\s*=\s*[^,]+,\s*([0-9]+(?:\.[0-9]+){1,3})' | Select-Object -First 1
+            if ($dvLine) { $infVer = $dvLine.Matches[0].Groups[1].Value.Trim() }
+        } catch {}
+        $boundVer = $null
+        try {
+            $gpuDev = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object { $_.DeviceID -match '^ACPI\\(?:QCOM|SHENG)0740\\' } | Select-Object -First 1
+            if ($gpuDev -and $gpuDev.DriverVersion) { $boundVer = ([string]$gpuDev.DriverVersion).Trim() }
+        } catch {}
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $out = & pnputil /add-driver $inf.FullName 2>&1
+            $rc = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($rc -eq 0 -or $rc -eq 259 -or $rc -eq 3010) {
+            if ($rc -eq 3010) { $needsReboot = $true }
+            if ($infVer -and $boundVer -and ($infVer -eq $boundVer)) {
+                $drvUpToDate++
+                Write-Host ("[OK]     {0} (already up to date: {1})" -f $rel, $boundVer)
+            } else {
+                $drvReboot++
+                $needsReboot = $true
+                $deferredGpuInf = $inf.FullName
+                Write-Host ("[DEFER]  {0} (staged {1}; binding after all steps finish to prevent Terminal/Explorer crash)" -f $rel, $(if ($infVer) { $infVer } else { 'new' })) -ForegroundColor Yellow
+            }
+        } else {
+            $drvFailed += "$rel (rc=$rc)"
+            Write-Warning ("[WARN]   {0} stage failed rc={1}: {2}" -f $rel, $rc, (($out | Select-Object -First 4) -join ' | '))
         }
     }
     $prevEap = $ErrorActionPreference
@@ -841,6 +882,8 @@ try {
             Write-Warning ("WinShengInit.ps1 reported rc=$initRc; automatic reboot suppressed so you can inspect C:\WinSheng\logs.")
         }
         $exitCode = 2
+    } elseif ($deferredGpuInf) {
+        Write-Host "[GPU] Staging complete. Display driver installation is still pending."
     } else {
         Write-Host ""
         Write-Host "[SUCCESS] Xiaomi Pad 6S Pro on-tablet update completed cleanly!" -ForegroundColor Green
@@ -864,7 +907,46 @@ try {
     }
 }
 
-if ($exitCode -eq 0 -and -not $NoReboot) {
+if ($exitCode -eq 0 -and $deferredGpuInf) {
+    $gpuLog = Join-Path $LogDir 'gpu_final_install.log'
+    $doAutoReboot = (-not $NoReboot)
+    $cmdLine = ('cmd.exe /d /v:on /c pnputil.exe /add-driver "{0}" /install > "{1}" 2>&1' -f $deferredGpuInf, $gpuLog)
+    if ($doAutoReboot) {
+        Write-Host ""
+        Write-Host "[GPU] All steps complete! Applying Adreno740 driver in a detached process and rebooting (Ctrl+C within 5s to cancel)..." -ForegroundColor Cyan
+        for ($s = 5; $s -ge 1; $s--) {
+            Write-Host ("  Applying GPU driver & rebooting in {0}s..." -f $s)
+            Start-Sleep -Seconds 1
+        }
+        # Gate the detached reboot on the same PnP success codes used in step 3.
+        $cmdLine += ' & set "rc=!errorlevel!" & (if not "!rc!"=="0" if not "!rc!"=="259" if not "!rc!"=="3010" exit /b 1)'
+        $cmdLine += ' & shutdown.exe /r /t 2 /f /c "Xiaomi Pad 6S Pro on-tablet update complete"'
+    } else {
+        Write-Host ""
+        Write-Host "[GPU] Applying Adreno740 driver in a detached process (screen may flash; Terminal/Explorer may restart)..." -ForegroundColor Cyan
+    }
+    try {
+        $si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 } -ErrorAction SilentlyContinue
+        $createArgs = @{ CommandLine = $cmdLine }
+        if ($si) { $createArgs.ProcessStartupInformation = $si }
+        $procRes = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments $createArgs -ErrorAction Stop
+        if ($procRes.ReturnValue -ne 0) {
+            throw "Win32_Process.Create returned $($procRes.ReturnValue)"
+        }
+        Write-Host ("[OK] Detached GPU installer started (PID {0}; log: {1})" -f $procRes.ProcessId, $gpuLog) -ForegroundColor Green
+        if ($doAutoReboot) { exit 0 }
+    } catch {
+        Write-Warning ("[WARN] Could not launch detached GPU installer ({0}); falling back to direct pnputil /install." -f $_.Exception.Message)
+        & pnputil.exe /add-driver $deferredGpuInf /install
+        if ($LASTEXITCODE -notin 0, 259, 3010) {
+            Write-Warning "[GPU] Installation failed (rc=$LASTEXITCODE). Automatic reboot suppressed."
+            $exitCode = 2
+        } elseif ($doAutoReboot) {
+            & shutdown.exe /r /t 2 /f /c "Xiaomi Pad 6S Pro on-tablet update complete" | Out-Null
+            exit 0
+        }
+    }
+} elseif ($exitCode -eq 0 -and -not $NoReboot) {
     Write-Host ""
     Write-Host "[REBOOT] Update complete! Rebooting automatically in 5 seconds (Ctrl+C to cancel)..." -ForegroundColor Cyan
     for ($s = 5; $s -ge 1; $s--) {

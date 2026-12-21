@@ -76,6 +76,22 @@ class PeGuardTests(unittest.TestCase):
                 for parent in (out, out / "WinSheng"):
                     self.assertEqual((parent / "winsheng_e2e_stress.flag").exists(), stress == "1")
 
+    def test_all_generated_pe_scripts_define_referenced_labels(self):
+        scripts = {
+            "install-dual": generate_payload.generate_pe_install_cmd("dual", 30, 31, 32, 1),
+            "install-single": generate_payload.generate_pe_install_cmd("single", 27, 28, 29, 1),
+            "update-dual": generate_payload.generate_pe_update_drivers_cmd("dual", 30, 31, 32),
+            "update-single": generate_payload.generate_pe_update_drivers_cmd("single", 27, 28, 29),
+        }
+        for name, txt in scripts.items():
+            labels = {m.group(1).lower() for m in re.finditer(r"^\s*:([A-Za-z0-9_]+)\s*$", txt, re.M)}
+            refs = {m.group(1).lower() for m in re.finditer(r"\b(?:goto|call)\s+:([A-Za-z0-9_]+)\b", txt, re.I)}
+            refs.discard("eof")
+            missing = sorted(refs - labels)
+            self.assertEqual(missing, [], f"{name} missing batch labels: {missing}")
+            self.assertIn(":check_ufs", txt, f"{name} missing :check_ufs")
+            self.assertIn(":stop_unsafe", txt, f"{name} missing :stop_unsafe")
+
     def test_abl_n7_8192_byte_tail_reservation_accepted_strictly(self):
         # Simulate Xiaomi Pad 6S Pro 256GB (stock userdata = 0x3A173BB000, 128 GiB Windows):
         # ABL places backup GPT array at N-7 -> win11 is 0x2000 (8192 B) smaller.
