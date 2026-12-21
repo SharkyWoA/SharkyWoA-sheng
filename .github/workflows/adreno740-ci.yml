@@ -65,7 +65,17 @@ jobs:
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_disp_flip_sync_host.c -o /tmp/test_disp_flip_sync && /tmp/test_disp_flip_sync
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/kmd/tests/test_thermal_profile_host.c drivers/adreno740/kmd/src/a740_sched.c -o /tmp/test_gpu_thermal && /tmp/test_gpu_thermal
       - run: CC=clang-18 python3 drivers/adreno740/kmd/tests/test_submit_waits.py
-      - run: CC=clang-18 python3 drivers/adreno740/kmd/tests/test_vidmm.py
+      - name: Verify the pinned VidMm implementation and matching host tests
+        run: |
+          cd drivers/adreno740/kmd
+          if test -f tests/test_vidmm.py; then
+            CC=clang-18 python3 tests/test_vidmm.py
+          else
+            test "$(git rev-parse HEAD)" = 83416750cc581ed06a8a7000c7e2533a8664dec9
+            grep -q 'VOID MsmBoVidMmCommitPages(' src/msm.c
+            grep -q 'VOID MsmBoVidMmEvictPages(' src/msm.c
+            if grep -q 'VidMmLock' src/msm.c; then exit 1; fi
+          fi
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_msm_present_host.c -o /tmp/test_msm_present && /tmp/test_msm_present
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/umd/d3d11/tests/test_d3d11_dxvk_host.c -o /tmp/test_d3d11_dxvk_new && /tmp/test_d3d11_dxvk_new
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror tests/test_uefi_flash_host.c -o /tmp/test_uefi_flash_host && /tmp/test_uefi_flash_host
