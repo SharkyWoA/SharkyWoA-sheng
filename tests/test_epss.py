@@ -31,7 +31,12 @@ class TestEpss(unittest.TestCase):
             self.assertIn('best_requestable', drv)
             self.assertNotIn('if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;', drv)
             self.assertEqual('EPSS_REG_INTR_STATUS' in drv, diagnostics)
-            expected_version = '2.3.8.0' if diagnostics else '2.3.7.0'
+            expected_version = '2.3.10.0' if diagnostics else '2.3.9.0'
+            self.assertIn('[SM8550Perf] v' + expected_version, drv)
+            for header in ('sm8550_thermal_policy.h', 'sm8550_thermal_nt.h'):
+                self.assertEqual((PERF/'src'/header).read_bytes(), (staged/'src'/header).read_bytes())
+            for op in ('SET_THERMAL_PROFILE', 'GET_THERMAL_PROFILE'):
+                self.assertIn('code == IOCTL_PERF_' + op, drv)
             self.assertIn(',' + expected_version, (staged/'SM8550Perf.inf').read_text(encoding='utf-8'))
             self.assertNotIn('mmio_write32(ext->epss_va[d], EPSS_REG_INTR', drv)
             if diagnostics:
@@ -53,7 +58,7 @@ class TestEpss(unittest.TestCase):
             c.write_text(code.replace('/* DRV */', fragment), encoding='utf-8')
             exe = tmp/('replay.exe' if os.name=='nt' else 'replay')
             cc = os.getenv('EPSS_CC') or shutil.which('clang-18') or 'clang'
-            subprocess.run([cc, '-O2', '-Wall', '-Wextra', '-Werror', c, '-o', exe], check=True)
+            subprocess.run([cc, '-O2', '-Wall', '-Wextra', '-Werror', '-I', staged/'src', c, '-o', exe], check=True)
             subprocess.run([exe], check=True)
 
 

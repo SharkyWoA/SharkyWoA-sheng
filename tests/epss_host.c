@@ -4,7 +4,7 @@
 typedef uint32_t ULONG, BOOLEAN, KIRQL;
 #define TRUE 1
 #define FALSE 0
-#define CPU_TRIP0_MC 90000
+#include "sm8550_thermal_policy.h"
 #define EPSS_XO_KHZ 19200U
 #define EPSS_GPLL_HALF_KHZ 300000U
 #define EPSS_REG_DCVS_CTRL 0xb0U
@@ -32,7 +32,8 @@ static void mmio_write32(volatile void *p,ULONG off,ULONG val){assert(p && off==
 typedef struct {
     ULONG lut_count[4],lut_khz[4][40],best_requestable[4],per_core_dcvs[4],current_level[4];
     ULONG pending_idx[4],retried[4],vote_lock,cluster_cool_st[4],prime_cap_khz,user_ceiling_pct;
-    ULONG thermal_zone,cluster_temp_mc[4],max_temp_mc,in_standby,display_off,stopping,lmh_hw_khz[4];
+    ULONG thermal_zone,thermal_profile,in_standby,display_off,stopping,lmh_hw_khz[4];
+    int32_t cluster_temp_mc[4],max_temp_mc;
     volatile void *epss_va[4];
     EPSS_REPORT report;
 #ifdef IOCTL_PERF_GET_LUT
@@ -71,6 +72,20 @@ static void test_table(void) {
 #ifdef IOCTL_PERF_GET_LUT
 #define observe_epss(e,d,t,b) observe_epss(e,d,t,b,FALSE)
 #endif
+static void test_profile_retry(ULONG profile, int32_t trip0) {
+    PERF_EXT e={0};
+    e.epss_va[3]=&e; e.lut_count[3]=3; e.best_requestable[3]=2;
+    e.lut_khz[3][0]=595200; e.lut_khz[3][1]=2956800; e.lut_khz[3][2]=3187200;
+    e.user_ceiling_pct=100; e.thermal_profile=profile;
+    e.current_level[3]=2; hw=1; mult=154;
+    e.cluster_temp_mc[3]=e.max_temp_mc=trip0;
+    unsigned before=writes;
+    for(int i=0;i<3;i++) observe_epss(&e,3,2,100);
+    assert(writes==before && !e.report.cpu[2].retries);
+    e.cluster_temp_mc[3]=e.max_temp_mc=trip0-1;
+    for(int i=0;i<3;i++) observe_epss(&e,3,2,100);
+    assert(writes==before+1 && last==2 && e.report.cpu[2].retries==1);
+}
 int main(void){
     test_table();
     PERF_EXT e={0}; e.epss_va[3]=&e; e.lut_count[3]=21;e.best_requestable[3]=20;
@@ -102,5 +117,10 @@ int main(void){
     BLOCK(display_off,1);BLOCK(in_standby,1);BLOCK(stopping,1);
     e.display_off=1;vote_epss_level(&e,3,20);assert(writes==4 && reads==r);
     vote_epss_level(&e,3,0);assert(!last && writes==5 && e.vote_lock==0);
+    test_profile_retry(0,90000);
+    test_profile_retry(1,95000);
+    test_profile_retry(2,100000);
+    test_profile_retry(UINT32_MAX,90000);
+    puts("PASS: profile retry guards at 90/95/100 C and invalid profile fallback");
     puts("PASS: peak, clamp, transient, single retry, caps, thermal, idle, invalid reads, park");
 }

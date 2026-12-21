@@ -1,16 +1,7 @@
 diff --git a/Adreno740.inf b/Adreno740.inf
-index 3184641..4a94441 100644
+index 019037f..2c208ba 100644
 --- a/Adreno740.inf
 +++ b/Adreno740.inf
-@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
- Class=Display
- ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
- Provider=%Provider%
--DriverVer   = 12/18/2026,2.19.10.0
-+DriverVer   = 12/18/2026,2.19.15.0
- CatalogFile=Adreno740.cat
- PnpLockdown=1
- 
 @@ -88,11 +88,12 @@ HKR,,OpenGLFlagsWoW,0x00010001,0x00000003
  HKR,,OpenGLVersion,0x00010001,0x00001000
  HKR,,OpenGLVersionWoW,0x00010001,0x00001000
@@ -43,10 +34,10 @@ index 7146803..f04c974 100644
 -#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * 2ULL * (64ULL / 8ULL))
 +#define A740_DDR_PEAK_BYTES_PER_SEC (A740_DDR_MAX_HZ * (64ULL / 8ULL))
 diff --git a/src/adreno740.h b/src/adreno740.h
-index c950641..c36039b 100644
+index 13699f1..aefe59e 100644
 --- a/src/adreno740.h
 +++ b/src/adreno740.h
-@@ -198,6 +198,7 @@ typedef struct _A740_ADAPTER {
+@@ -201,6 +201,7 @@ typedef struct _A740_ADAPTER {
      PDEVICE_OBJECT    Pdo;
      DXGKRNL_INTERFACE Dxgk;
      BOOLEAN           Started;
@@ -54,35 +45,8 @@ index c950641..c36039b 100644
      ULONG             LastSubmittedFence[A740_NUM_NODES];
      ULONG             LastCompletedFence[A740_NUM_NODES];
  } A740_ADAPTER;
-diff --git a/src/adreno740.rc b/src/adreno740.rc
-index 7e4379f..49880fa 100644
---- a/src/adreno740.rc
-+++ b/src/adreno740.rc
-@@ -1,6 +1,6 @@
- 1 VERSIONINFO
--FILEVERSION     2,19,10,0
--PRODUCTVERSION  2,19,10,0
-+FILEVERSION     2,19,15,0
-+PRODUCTVERSION  2,19,15,0
- FILEFLAGSMASK   0x3fL
- FILEFLAGS       0x0L
- FILEOS          0x40004L
-@@ -13,11 +13,11 @@ BEGIN
-         BEGIN
-             VALUE "CompanyName",      "SharkyWoA\0"
-             VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
--            VALUE "FileVersion",      "2.19.10.0\0"
-+            VALUE "FileVersion",      "2.19.15.0\0"
-             VALUE "InternalName",     "Adreno740.sys\0"
-             VALUE "OriginalFilename", "Adreno740.sys\0"
-             VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
--            VALUE "ProductVersion",   "2.19.10.0\0"
-+            VALUE "ProductVersion",   "2.19.15.0\0"
-         END
-     END
-     BLOCK "VarFileInfo"
 diff --git a/src/ddi.c b/src/ddi.c
-index 0324c10..ad24b6a 100644
+index 303667f..c2ab69c 100644
 --- a/src/ddi.c
 +++ b/src/ddi.c
 @@ -5,6 +5,9 @@
