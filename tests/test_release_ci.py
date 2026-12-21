@@ -196,6 +196,10 @@ class Workflows(unittest.TestCase):
 
     def test_workflow_paths(self):
         scripts = yaml.safe_load((ROOT / ".github/workflows/scripts-ci.yml").read_text(encoding="utf-8"))
+        smoke = next(s["run"] for s in scripts["jobs"]["release-tests"]["steps"]
+                     if "build_all_drivers.py" in s.get("run", ""))
+        self.assertIn("--unsigned", smoke)
+        self.assertNotIn("--cert-dir", smoke)
         for event in ("push", "pull_request"):
             gpu = self.adreno[True][event]["paths"]
             for path in ("drivers/adreno740/kmd", "drivers/adreno740/umd/opencl",
