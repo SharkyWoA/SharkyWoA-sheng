@@ -250,7 +250,7 @@ class Workflows(unittest.TestCase):
         self.assertEqual(publish["if"], "github.event_name == 'push' || inputs.publish_release")
 
     def test_standalone_signing(self):
-        for name in ("SM8550Perf", "QcomAudio"):
+        for name in ("SM8550Perf", "QcomAudio", "QcomPower"):
             with self.subTest(driver=name):
                 artifact = name.lower() + "-dev"
                 path = ROOT / ".github/workflows" / (artifact + ".yml")

@@ -184,7 +184,7 @@ def main():
     ap.add_argument("--wdk-root", type=Path, default=os.environ.get("WDK_ROOT", Path.home() / ".winsheng_wdk/c"))
     ap.add_argument("--with-tools", action="store_true")
     ap.add_argument("--unsigned", action="store_true", help="Intermediate CI inputs only, sign in assembly")
-    ap.add_argument("--only", choices=("SM8550Perf", "QcomAudio"),
+    ap.add_argument("--only", choices=("SM8550Perf", "QcomAudio", "QcomPower"),
                     help="Build one standalone package without the other drivers or bundled tools")
     args = ap.parse_args()
     if args.only and args.with_tools:

@@ -39,6 +39,18 @@ class DriverIdentity(unittest.TestCase):
                 stage_inf(dst, dst)
                 self.assertEqual(first, dst.read_bytes())
 
+    def test_power_upgrade_matches_startup_log(self):
+        src = ROOT / 'drivers/QcomPower'
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / 'QcomPower.inf'
+            stage_inf(src / dst.name, dst)
+            date, version = re.search(rb'(?mi)^DriverVer\s*=\s*([0-9/]+),([0-9.]+)', dst.read_bytes()).groups()
+            month, day, year = map(int, date.split(b'/'))
+            self.assertGreaterEqual((year, month, day), (2026, 12, 19))
+            self.assertGreater(tuple(map(int, version.split(b'.'))), (2, 1, 5, 0))
+            self.assertIn(b'#define QCOMPOWER_VERSION "' + version + b'"',
+                          (src / 'src/QcomPower.c').read_bytes())
+
     def test_release_pin(self):
         workflow = (ROOT / '.github/workflows/release-ci.yml').read_text(encoding='utf-8')
         self.assertIn('expected=' + verify.CANONICAL_TEST_CERT_SHA256, workflow)

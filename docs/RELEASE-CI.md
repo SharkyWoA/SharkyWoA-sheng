@@ -2,7 +2,7 @@
 
 Run **Release packaging** on this fork’s main branch with a tag such as v1.9.3. Both manual packages and releases use the same pinned certificate. Missing credentials or an unexpected signer stop the build.
 
-For one driver, dispatch **SM8550Perf dev build** or **QcomAudio dev build** on main. Each workflow tests and compiles only the selected driver. The final signing step verifies its ARM64 binary and catalog. The sm8550perf-dev and qcomaudio-dev artifacts contain the INF, SYS, CAT and public certificate. These jobs do not publish a release or create a tag.
+For one driver, dispatch **SM8550Perf dev build**, **QcomAudio dev build** or **QcomPower dev build** on main. Each workflow tests and compiles only the selected driver. The final signing step verifies its ARM64 binary and catalog. Each artifact contains the INF, SYS, CAT and public certificate. These jobs do not publish a release or create a tag.
 
 For a release, configure both repository secrets as base64 of the complete unencrypted PEM files, including their headers and footers. Use `WINSHENG_SIGN_CERT_V2_PEM` for this fork’s `ZnCl2-Juenfy` certificate and `WINSHENG_SIGN_KEY_V2_PEM` for the matching RSA key. The signing step checks the key pair and the SHA-256 of the DER certificate. The fork uses its own test certificate, DER SHA-256 `20e5add347cb79a9c02da875fd1f183ec365316bf69519935f4fc18305deab83`. Only the final job needs the key. Give `SUBMODULES_TOKEN` read access if submodules require authentication.
 

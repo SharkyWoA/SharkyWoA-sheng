@@ -40,7 +40,7 @@ def sign_driver(name: str, package: Path, output: Path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("name", choices=("SM8550Perf", "QcomAudio"))
+    parser.add_argument("name", choices=("SM8550Perf", "QcomAudio", "QcomPower"))
     args = parser.parse_args()
     work = Path(os.environ["RUNNER_TEMP"])
     sign_driver(args.name, work / "modular" / "drivers" / args.name, work / (args.name.lower() + "-dev"))
