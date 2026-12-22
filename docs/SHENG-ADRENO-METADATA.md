@@ -32,8 +32,8 @@ Late shared MDSS interrupts can repeatedly restart the 20 ms watchdog. If three 
 
 The MPO log field `timerOnly=1` indicates this mode. In that mode `swWd` counts scheduled software ticks. Direct MDSS interrupts and external DisplayPort timing are unchanged. Run `tests/test_vsync.py` in the patched KMD tree to exercise the watchdog and timer transitions.
 
-## 2.19.24.0 D3D11 back buffer reuse
+## 2.19.25.0 D3D11 back buffer reuse
 
-The legacy D3D11 acquire path could wait for an unrelated desktop flip even after DWM had finished reading a back buffer. For redirected frames or a compositor fence newer than the last write in this GPU recovery epoch, the driver now checks that image against physical scanout, pending submissions and consumer fences. It can return as soon as the image retires. Untracked images and inconclusive checks retain the old composition guard. The per-image check uses up to 25 ms of the existing sequence timeout.
+The legacy D3D11 acquire path could wait for an unrelated desktop flip even after DWM had finished reading a back buffer. For shared D3D11 back buffers, the driver first checks physical scanout, pending submissions and consumer fences with the existing per-image waiter. It can return as soon as that image retires, even when a windowed rotation did not reach RedirectedFlip. Buffers that are physically active or inconclusive retain the old composition guard. The per-image check uses up to 25 ms of the existing sequence timeout.
 
 Run `tests/test_submit_waits.py` in the patched KMD tree. The sampled `legacy-acquire` log reports whether the driver could track the image and confirm retirement, plus the elapsed time in microseconds. Compare application frame intervals at the same refresh rate and check for flicker when switching between full screen and windowed presentation.

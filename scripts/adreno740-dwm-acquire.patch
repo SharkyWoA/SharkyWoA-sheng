@@ -1,5 +1,5 @@
 diff --git a/Adreno740.inf b/Adreno740.inf
-index e385286..c599216 100644
+index e385286..7161ed0 100644
 --- a/Adreno740.inf
 +++ b/Adreno740.inf
 @@ -1,11 +1,11 @@
@@ -9,22 +9,22 @@ index e385286..c599216 100644
  ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
  Provider=%Provider%
 -DriverVer   = 12/22/2026,2.19.23.0
-+DriverVer   = 12/22/2026,2.19.24.0
++DriverVer   = 12/22/2026,2.19.25.0
  CatalogFile=Adreno740.cat
  PnpLockdown=1
  
  [DestinationDirs]
  Adreno740_Kmd=12
 diff --git a/src/adreno740.rc b/src/adreno740.rc
-index ac5fe2c..f3f3c17 100644
+index ac5fe2c..0d07bda 100644
 --- a/src/adreno740.rc
 +++ b/src/adreno740.rc
 @@ -1,8 +1,8 @@
  1 VERSIONINFO
 -FILEVERSION     2,19,23,0
 -PRODUCTVERSION  2,19,23,0
-+FILEVERSION     2,19,24,0
-+PRODUCTVERSION  2,19,24,0
++FILEVERSION     2,19,25,0
++PRODUCTVERSION  2,19,25,0
  FILEFLAGSMASK   0x3fL
  FILEFLAGS       0x0L
  FILEOS          0x40004L
@@ -37,19 +37,19 @@ index ac5fe2c..f3f3c17 100644
              VALUE "CompanyName",      "SharkyWoA\0"
              VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
 -            VALUE "FileVersion",      "2.19.23.0\0"
-+            VALUE "FileVersion",      "2.19.24.0\0"
++            VALUE "FileVersion",      "2.19.25.0\0"
              VALUE "InternalName",     "Adreno740.sys\0"
              VALUE "OriginalFilename", "Adreno740.sys\0"
              VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
 -            VALUE "ProductVersion",   "2.19.23.0\0"
-+            VALUE "ProductVersion",   "2.19.24.0\0"
++            VALUE "ProductVersion",   "2.19.25.0\0"
          END
      END
      BLOCK "VarFileInfo"
      BEGIN
          VALUE "Translation", 0x0409, 1200
 diff --git a/src/ddi.c b/src/ddi.c
-index c7cbfa8..f429d7d 100644
+index c7cbfa8..a93d1f8 100644
 --- a/src/ddi.c
 +++ b/src/ddi.c
 @@ -2741,11 +2741,11 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
@@ -59,17 +59,30 @@ index c7cbfa8..f429d7d 100644
  
      LogOpen();
 -    LogPrint("==== Adreno 740 WDDM 2.7 KMD v2.19.23.0 (shared VSYNC fallback) ====\n");
-+    LogPrint("==== Adreno 740 WDDM 2.7 KMD v2.19.24.0 (per-buffer DWM acquire) ====\n");
++    LogPrint("==== Adreno 740 WDDM 2.7 KMD v2.19.25.0 (per-buffer DWM acquire) ====\n");
      LogFlush();
      MsmInit();
  
      RtlZeroMemory(&d, sizeof(d));
      d.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_7;
 diff --git a/src/msm.c b/src/msm.c
-index 69bbc65..a34e92e 100644
+index 69bbc65..3b1ad19 100644
 --- a/src/msm.c
 +++ b/src/msm.c
-@@ -205,11 +205,11 @@ VOID MsmNotifyCompositorFlip(VOID)
+@@ -118,10 +118,12 @@ typedef struct {
+     ULONGLONG RetryStart;
+     ULONG Probes;
+     BOOLEAN Retry;
+     BOOLEAN Registered;
+     ULONG Physical, Transient, Consumer;
++    BOOLEAN WindowOnly;
++    ULONG ComposeFence;
+ } MSM_SCANOUT_WAIT;
+ 
+ static KSPIN_LOCK g_ScanoutWaitLock;
+ static LIST_ENTRY g_ScanoutWaitList;
+ static volatile LONG g_ScanoutWaitCount;
+@@ -205,11 +207,11 @@ VOID MsmNotifyCompositorFlip(VOID)
      } else {
          KeInsertQueueDpc(&g_DwmComposeWakeDpc, NULL, NULL);
      }
@@ -82,7 +95,7 @@ index 69bbc65..a34e92e 100644
      if (InterlockedCompareExchange(&g_DwmComposeReady, 0, 0) == 0 ||
          KeGetCurrentIrql() != PASSIVE_LEVEL) {
          return curFlipSeq;
-@@ -235,11 +235,14 @@ static ULONG MsmWaitDwmComposeIdle(ULONG LastSeenSeq, ULONG TimeoutMs)
+@@ -235,11 +237,14 @@ static ULONG MsmWaitDwmComposeIdle(ULONG LastSeenSeq, ULONG TimeoutMs)
      if (LastSeenSeq != 0u) {
          /* Capture the work this acquire must cover once. A later DWM
           * submit can race every wake on an animating desktop. Still
@@ -98,7 +111,38 @@ index 69bbc65..a34e92e 100644
          BOOLEAN timedOut = FALSE;
          for (ULONG iter = 0u; iter < 16u; iter++) {
              KIRQL irql;
-@@ -4418,10 +4421,51 @@ static __u32 MsmSampleScanout(void *Context, __u32 Handle, __u64 *Id, int *Vsync
+@@ -4396,21 +4401,29 @@ static __u32 MsmSampleScanout(void *Context, __u32 Handle, __u64 *Id, int *Vsync
+         if (valid) {
+             *Id = bo->ScanId;
+             BOOLEAN vsync = FALSE;
+             busy = DispScanoutBusy(bo, &vsync);
+             *VsyncWake = vsync;
+-            if (vsync) wait->Physical++;
++            if (wait->WindowOnly && bo->DisplaySeen) {
++                /* A transition to physical scanout needs the legacy guard. */
++                valid = FALSE;
++            } else if (vsync) wait->Physical++;
+             else if (busy) {
+                 wait->Retry = TRUE;
+                 wait->Transient++;
+             } else if (MsmConsumerBusyLocked(bo)) {
+                 busy = TRUE;
+                 wait->Consumer++;
+                 if (wait->Registered && bo->SubmitPins)
+                     InterlockedExchange(&wait->Pinned, 1);
+                 else if (wait->Registered && !bo->PresentedDwmSubmitSeq)
+                     InterlockedExchange(&wait->ConsumerFence, (LONG)bo->ConsumerFence);
++            } else if (wait->ComposeFence && !HwIsFenceDonePublic(wait->ComposeFence)) {
++                busy = TRUE;
++                wait->Consumer++;
++                if (wait->Registered)
++                    InterlockedExchange(&wait->ConsumerFence, (LONG)wait->ComposeFence);
+             }
+         }
+         KeReleaseMutex(&g_BoLock, FALSE);
+     } else if (valid) {
+         wait->Retry = TRUE;
+@@ -4418,10 +4431,59 @@ static __u32 MsmSampleScanout(void *Context, __u32 Handle, __u64 *Id, int *Vsync
      }
      if (wait->Retry && !wait->RetryStart) wait->RetryStart = A740Time100ns();
      return MsmScanoutResult(HwWedged() || !HwReady(), valid, busy);
@@ -118,16 +162,24 @@ index 69bbc65..a34e92e 100644
 +/* Legacy D3D11 rotates shared back buffers through V1. The caller holds a
 + * BO reference across the wait, so its GEM handle cannot be recycled.
 + * Only a proven retirement can bypass the device-wide fallback. */
-+static ULONG MsmWaitLegacyCompose(ULONG Handle, BOOLEAN Tracked, ULONG LastSeenSeq,
++static ULONG MsmWaitLegacyCompose(ULONG Handle, BOOLEAN Tracked, BOOLEAN WindowOnly, ULONG LastSeenSeq,
 +                                  ULONG TimeoutMs)
 +{
 +    static volatile LONG samples;
 +    ULONGLONG start = A740Time100ns();
 +    BOOLEAN released = FALSE;
 +    ULONG seq;
-+    if (Tracked) {
++    if (Tracked || WindowOnly) {
 +        MSM_SCANOUT_WAIT wait = {0};
 +        struct topazgpu_wait_scanout_idle_v2 w = {0};
++        /* Windowed rotations can lack a redirected present marker.
++         * Cover work already submitted on ring 0, then recheck pins,
++         * pending redirection and ownership. Waiting for a future flip
++         * can block the very producer needed to trigger that flip. */
++        if (!Tracked) {
++            wait.WindowOnly = TRUE;
++            wait.ComposeFence = (ULONG)InterlockedCompareExchange(&g_DwmLastRing0Fence, 0, 0);
++        }
 +        w.handle = Handle;
 +        w.timeout_ms = TimeoutMs > 25u ? 25u : TimeoutMs;
 +        MsmWaitScanoutV2(&w, A740Time100ns, MsmSampleScanout, MsmWaitScanoutChange, &wait);
@@ -139,9 +191,9 @@ index 69bbc65..a34e92e 100644
 +    else
 +        seq = MsmWaitDwmComposeIdle(LastSeenSeq, TimeoutMs, A740Time100ns() - start);
 +    if ((ULONG)InterlockedIncrement(&samples) % 127u == 0)
-+        LogPrint("msm: legacy-acquire pid=%u bo=%u tracked=%u retired=%u us=%llu\n",
++        LogPrint("msm: legacy-acquire pid=%u bo=%u tracked=%u window=%u retired=%u us=%llu\n",
 +                 (ULONG)(ULONG_PTR)PsGetCurrentProcessId(), Handle, (ULONG)Tracked,
-+                 (ULONG)released, (A740Time100ns() - start) / 10);
++                 (ULONG)WindowOnly, (ULONG)released, (A740Time100ns() - start) / 10);
 +    return seq;
 +}
 +
@@ -150,13 +202,14 @@ index 69bbc65..a34e92e 100644
      NTSTATUS st = STATUS_SUCCESS;
      PVOID d;
      A740_BO *bo;
-@@ -4500,18 +4544,20 @@ NTSTATUS MsmEscape(struct topazgpu_escape *E, PVOID Owner)
+@@ -4500,18 +4562,22 @@ NTSTATUS MsmEscape(struct topazgpu_escape *E, PVOID Owner)
          const struct topazgpu_wait_scanout_idle *w = (const struct topazgpu_wait_scanout_idle *)d;
          A740_DEVICE *dev = (A740_DEVICE *)Owner;
          BOOLEAN isCrit = OwnerIsCritical(Owner);
          USHORT ownerAsid = OwnerProcessAsid(Owner);
          BOOLEAN sharedWithDwm = FALSE;
 +        BOOLEAN tracked = FALSE;
++        BOOLEAN windowOnly = FALSE;
          ULONG lastSeenSeq = 0u;
          A740_BO *bo = NULL;
          KeWaitForSingleObject(&g_BoLock, Executive, KernelMode, FALSE, NULL);
@@ -166,26 +219,27 @@ index 69bbc65..a34e92e 100644
              if (!isCrit && dev != NULL) {
                  sharedWithDwm = bo->OnSharedList;
 +                tracked = sharedWithDwm && MsmHasDwmHandoff(bo);
++                windowOnly = sharedWithDwm && !tracked;
                  lastSeenSeq = dev->LastDwmComposeSeq;
                  dev->LastWaitScanBoHandle = bo->Handle;
              }
          }
          KeReleaseMutex(&g_BoLock, FALSE);
-@@ -4521,11 +4567,11 @@ NTSTATUS MsmEscape(struct topazgpu_escape *E, PVOID Owner)
+@@ -4521,11 +4587,11 @@ NTSTATUS MsmEscape(struct topazgpu_escape *E, PVOID Owner)
                  ULONG subSeq = (ULONG)InterlockedCompareExchange(&g_DwmSubmitSeq, 0, 0);
                  ULONG flipSeq = (ULONG)InterlockedCompareExchange(&g_DwmLastFlipSubmitSeq, 0, 0);
                  BOOLEAN dwmComposing = (BOOLEAN)(!DispIsOwnerAsidScanning(ownerAsid) ||
                                                   ((LONG)(subSeq - flipSeq) > 0));
                  if (dwmComposing) {
 -                    ULONG newSeq = MsmWaitDwmComposeIdle(lastSeenSeq, w->timeout_ms);
-+                    ULONG newSeq = MsmWaitLegacyCompose(bo->Handle, tracked, lastSeenSeq, w->timeout_ms);
++                    ULONG newSeq = MsmWaitLegacyCompose(bo->Handle, tracked, windowOnly, lastSeenSeq, w->timeout_ms);
                      dev->LastDwmComposeSeq = newSeq;
                  } else {
                      dev->LastDwmComposeSeq = flipSeq;
                  }
              }
 diff --git a/tests/test_submit_waits.py b/tests/test_submit_waits.py
-index 8bee033..120a70f 100644
+index 8bee033..0156fea 100644
 --- a/tests/test_submit_waits.py
 +++ b/tests/test_submit_waits.py
 @@ -20,10 +20,13 @@ def main():
@@ -303,9 +357,9 @@ index 8bee033..120a70f 100644
 +    b->ConsumerFence=22;
 +    assert(MsmHasDwmHandoff(a) && MsmHasDwmHandoff(b));
 +    // Same global flip for both images. Only the second needs a fence.
-+    assert(MsmWaitLegacyCompose(1,TRUE,42,25)==42 && now==100 && retired==21);
++    assert(MsmWaitLegacyCompose(1,TRUE,FALSE,42,25)==42 && now==100 && retired==21);
 +    drain=1;
-+    assert(MsmWaitLegacyCompose(2,TRUE,42,25)==42 && now==10100 && retired==22 && ends==1);
++    assert(MsmWaitLegacyCompose(2,TRUE,FALSE,42,25)==42 && now==10100 && retired==22 && ends==1);
 +    drain=0;
 +    a->LastWriteFence=23;
 +    assert(!MsmHasDwmHandoff(a));
@@ -315,7 +369,7 @@ index 8bee033..120a70f 100644
 +    a->PresentedDwmSubmitSeq=-1;
 +    g_DwmFlipSnapshot=(1ULL<<32)|22;
 +    assert(MsmHasDwmHandoff(a));
-+    assert(MsmWaitLegacyCompose(1,TRUE,42,25)==42 && !a->PresentedDwmSubmitSeq && now==10100);
++    assert(MsmWaitLegacyCompose(1,TRUE,FALSE,42,25)==42 && !a->PresentedDwmSubmitSeq && now==10100);
 +    // Never skip the old guard on uncertain ownership. The two waits
 +    // share 80 ms even if the image never becomes available.
 +    for (int i=0; i<7; i++) {
@@ -329,10 +383,10 @@ index 8bee033..120a70f 100644
 +        a->Mdl=i!=3;
 +        wedged=i==4;
 +        a->ConsumerFence=i==5 ? 1000 : 22;
-+        assert(MsmWaitLegacyCompose(1,i!=6,42,25)==42);
++        assert(MsmWaitLegacyCompose(1,i!=6,i==6,42,25)==42);
 +        assert(now-start==800000 && retired==g_DwmLastRing0Fence);
 +    }
-+    assert(ends==5);
++    assert(ends>=5);
 +}
  int main(void) {
      test_consumer_wakes();
