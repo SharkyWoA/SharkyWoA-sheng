@@ -4,7 +4,7 @@ The 2.19.15.0 driver publishes the sheng hardware metadata from the KMD. It keep
 
 The published properties are C510v2, TSMC 4 nm, 6 shader processors, chip ID 0x43050A01, 128 MiB reserved video memory, 8448 MT/s, Xiaomi board vendor, detected memory vendor, 64-bit width, and LPDDR5 or LPDDR5X tags from the SMBIOS record. The raw SMBIOS parser is bounded and rejects malformed records. It does not invent TDP, ROP/TMU, silicon revision, serial number, part number, or production week when the platform does not provide verified values.
 
-CI applies `scripts/adreno740-shared-memory.patch`, `scripts/adreno740-vram-test.patch`, `scripts/adreno740-fault-recovery.patch` and `scripts/adreno740-panel-vsync.patch` in that order. The effective transfer rate is a fixed display value based on a 4224 MHz clock plan. The driver does not change clocks. CPU-Z ARM64 1.06 may display 1056 MHz and omit custom PnP fields.
+CI applies `scripts/adreno740-shared-memory.patch`, `scripts/adreno740-vram-test.patch`, `scripts/adreno740-fault-recovery.patch`, `scripts/adreno740-panel-vsync.patch` and `scripts/adreno740-dwm-acquire.patch` in that order. The effective transfer rate is a fixed display value based on a 4224 MHz clock plan. The driver does not change clocks. CPU-Z ARM64 1.06 may display 1056 MHz and omit custom PnP fields.
 
 ## 2.19.16.0 fault recovery test build
 
@@ -31,3 +31,9 @@ Clearing a GPU address in GemInfo now holds the detached mapping's address-space
 Late shared MDSS interrupts can repeatedly restart the 20 ms watchdog. If three distinct hardware edges expire within 500 ms while the panel is visible and its interrupt mask is intact, the driver switches to the existing scanline-corrected timer at 60, 120 or 144 Hz. A single continuous outage counts once. Low-power entry or driver restart clears the selection so hardware timing can be retried.
 
 The MPO log field `timerOnly=1` indicates this mode. In that mode `swWd` counts scheduled software ticks. Direct MDSS interrupts and external DisplayPort timing are unchanged. Run `tests/test_vsync.py` in the patched KMD tree to exercise the watchdog and timer transitions.
+
+## 2.19.24.0 D3D11 back buffer reuse
+
+The legacy D3D11 acquire path could wait for an unrelated desktop flip even after DWM had finished reading a back buffer. For redirected frames or a compositor fence newer than the last write in this GPU recovery epoch, the driver now checks that image against physical scanout, pending submissions and consumer fences. It can return as soon as the image retires. Untracked images and inconclusive checks retain the old composition guard. The per-image check uses up to 25 ms of the existing sequence timeout.
+
+Run `tests/test_submit_waits.py` in the patched KMD tree. The sampled `legacy-acquire` log reports whether the driver could track the image and confirm retirement, plus the elapsed time in microseconds. Compare application frame intervals at the same refresh rate and check for flicker when switching between full screen and windowed presentation.
