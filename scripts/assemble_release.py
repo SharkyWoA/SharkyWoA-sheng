@@ -253,15 +253,22 @@ def check_feedback(dist):
         kernel = stream.decompress(image[4096:], 17 * 1024 * 1024)
         if not stream.eof or not kernel.endswith(fd):
             raise ValueError(f"{img_name} does not contain {fd_name}")
-        start = fd.index(bytes.fromhex('5d00000001'))
+        start = fd.find(bytes.fromhex('5d00000001'))
+        if start < 0:
+            raise ValueError(f"{fd_name} has no supported LZMA firmware volume")
         decoder = lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=128 * 1024 * 1024)
         payload = decoder.decompress(fd[start:], max_length=64 * 1024 * 1024)
-        pos = payload.index(b'SHNGPMU1') - 16
+        if not decoder.eof:
+            raise ValueError(f"Incomplete or oversized firmware volume in {fd_name}")
+        pos = payload.find(b'SHNGPMU1') - 16
+        if pos < 0:
+            raise ValueError(f"{fd_name} lacks the SHNGPMU1 CPU feedback table required by QcomCpuPerf. "
+                             "Rebuild UEFI with SHENG_SGVR_INSTALLER=1 or select a compatible base.")
         length = int.from_bytes(payload[pos+4:pos+8], 'little')
         aml = payload[pos:pos+length]
         base = 0x93FFFF000 if fd_name == 'SILICIUM_UEFI.fd' else 0xA3FFFF000
         resource = struct.pack('<5Q', 0, base, base+4095, 0, 4096)
-        if (not decoder.eof or aml[:4] != b'SSDT' or len(aml) != length or sum(aml) % 256
+        if (aml[:4] != b'SSDT' or len(aml) != length or sum(aml) % 256
                 or aml.count(b'SHNG0010') != 1 or aml.count(resource) != 1
                 or aml.count(b'_CPC') != 8 or aml.count(b'_PSD') != 8
                 or struct.pack('<BH', 11, 3187) not in aml):

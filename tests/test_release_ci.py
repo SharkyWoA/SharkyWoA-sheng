@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import configparser
 from fnmatch import fnmatchcase
+import gzip
 import hashlib
+import lzma
 import os
 from pathlib import Path
 import subprocess
@@ -121,6 +123,14 @@ class Packaging(Scratch):
             self.assertFalse((dst / "tools/WinShengGptFix.exe").exists())
             self.assertEqual([p.name for p in (dst / "firmware").iterdir()], ["c"])
 
+    def test_legacy_firmware_requires_feedback(self):
+        fd = lzma.compress(b"legacy firmware without CPU feedback", format=lzma.FORMAT_ALONE,
+                           filters=[{"id": lzma.FILTER_LZMA1, "dict_size": 1 << 24}])
+        (self.work / verify.REQUIRED_UEFI_FDS[0]).write_bytes(fd)
+        (self.work / verify.REQUIRED_UEFI_IMGS[0]).write_bytes(bytes(4096) + gzip.compress(fd))
+        with self.assertRaisesRegex(ValueError, r"SILICIUM_UEFI\.fd lacks the SHNGPMU1.*Rebuild UEFI"):
+            assembly.check_feedback(self.work)
+
     def test_bad_zip_paths(self):
         for i, name in enumerate(("compat/../evil", "esp_files/x\\y", "firmware/C", "firmware/c:alt")):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsafe"):
@@ -222,6 +232,17 @@ class Workflows(unittest.TestCase):
         self.assertCountEqual(uploaded, downloaded + ["verified-installer"])
         self.assertEqual(set(self.release["jobs"]["assemble-and-release"]["needs"]),
                          set(self.release["jobs"]) - {"assemble-and-release"})
+
+    def test_default_legacy_base_forces_uefi_rebuild(self):
+        options = self.release[True]["workflow_dispatch"]["inputs"]
+        self.assertEqual(options["base_blobs_tag"]["default"], "v1.9.2")
+        uefi = self.release["jobs"]["build-uefi"]
+        self.assertEqual(uefi["env"]["SHENG_SGVR_INSTALLER"], "1")
+        self.assertIn("|| (inputs.base_blobs_tag || 'v1.9.2') == 'v1.9.2'", uefi["if"])
+        self.assertIn("inputs.rebuild_uefi", uefi["if"])
+        self.assertTrue(any("check_feedback(" in s.get("run", "") for s in uefi["steps"]))
+        download = next(s for s in self.steps if s.get("with", {}).get("name") == "uefi-sheng-artifacts")
+        self.assertEqual(download["if"], "needs.build-uefi.result == 'success'")
 
     def test_release_requires_patched_adreno(self):
         self.assertNotIn("rebuild_adreno", self.release[True]["workflow_dispatch"]["inputs"])

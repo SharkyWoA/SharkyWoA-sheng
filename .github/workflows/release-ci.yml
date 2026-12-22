@@ -21,7 +21,7 @@ on:
         default: v1.9.2
         required: true
       rebuild_uefi:
-        description: Rebuild all three memory variants
+        description: Rebuild all three UEFI variants (always required with the v1.9.2 base)
         type: boolean
         default: true
       notes_zh:
@@ -146,7 +146,8 @@ jobs:
   build-uefi:
     env:
       SHENG_SGVR_INSTALLER: "1"
-    if: github.event_name == 'push' || inputs.rebuild_uefi
+    # The default v1.9.2 base supplies static files but predates the SHNG0010 CPU driver.
+    if: github.event_name == 'push' || inputs.rebuild_uefi || (inputs.base_blobs_tag || 'v1.9.2') == 'v1.9.2'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -158,6 +159,14 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y python3-yaml
           /usr/bin/python3 .github/scripts/component_build.py uefi
+      - name: Check CPU feedback in all three firmware pairs before upload
+        run: |
+          python3 -B - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.assemble_release import check_feedback
+          check_feedback(Path(os.environ["RUNNER_TEMP"]) / "uefi/out_uefi")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: uefi-sheng-artifacts
