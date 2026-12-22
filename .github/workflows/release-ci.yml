@@ -24,10 +24,6 @@ on:
         description: Rebuild all three memory variants
         type: boolean
         default: true
-      rebuild_adreno:
-        description: Rebuild Adreno 740 KMD and UMDs (false reuses base_blobs_tag)
-        type: boolean
-        default: true
       notes_zh:
         description: 中文更新说明
         type: string
@@ -41,10 +37,11 @@ permissions:
   contents: read
 
 jobs:
+  # Base installers can omit this fork's KMD patches or use another certificate.
   adreno740:
-    if: github.event_name == 'push' || inputs.rebuild_adreno
     uses: ./.github/workflows/adreno740-ci.yml
-    secrets: inherit
+    secrets:
+      SUBMODULES_TOKEN: ${{ secrets.SUBMODULES_TOKEN }}
 
   build-modular-drivers-and-tools:
     runs-on: ubuntu-24.04
@@ -54,8 +51,12 @@ jobs:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
+      - name: Verify QcomAudio microphone capture
+        run: python3 -B -m unittest discover -s tests -p test_qcomaudio_capture.py -v
       - uses: ./.github/scripts/arm64-kit
-      - name: Cross-compile 15 drivers and four native tools for final signing
+      - name: Replay SM8550Perf requests and hardware feedback
+        run: EPSS_CC=clang-18 python3 -B -m unittest discover -s tests -p test_epss.py -v
+      - name: Cross-compile 16 drivers and five native tools for final signing
         run: |
           python3 scripts/build_all_drivers.py --with-tools --unsigned \
             --wdk-root "$RUNNER_TEMP/wdk/c" --dist-dir "$RUNNER_TEMP/modular"
@@ -143,6 +144,8 @@ jobs:
           if-no-files-found: error
 
   build-uefi:
+    env:
+      SHENG_SGVR_INSTALLER: "1"
     if: github.event_name == 'push' || inputs.rebuild_uefi
     runs-on: ubuntu-24.04
     steps:
@@ -165,8 +168,7 @@ jobs:
     needs: [adreno740, build-modular-drivers-and-tools, build-qcomiris-mft, build-winui3-and-pentools, build-uefi]
     if: >-
       !cancelled() &&
-      (needs.adreno740.result == 'success' ||
-       (github.event_name == 'workflow_dispatch' && !inputs.rebuild_adreno && needs.adreno740.result == 'skipped')) &&
+      needs.adreno740.result == 'success' &&
       needs.build-modular-drivers-and-tools.result == 'success' &&
       needs.build-qcomiris-mft.result == 'success' &&
       needs.build-winui3-and-pentools.result == 'success' &&
@@ -179,6 +181,10 @@ jobs:
       TAG: ${{ inputs.tag || github.ref_name }}
       BASE_TAG: ${{ inputs.base_blobs_tag || 'v1.9.2' }}
       PUBLISH: ${{ github.event_name == 'push' || inputs.publish_release }}
+      SIGN_ARTIFACT: >-
+        ${{ github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng' &&
+            ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+             (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) }}
       DRAFT: ${{ github.event_name == 'push' || inputs.draft }}
     steps:
       - uses: actions/checkout@v4
@@ -186,6 +192,9 @@ jobs:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
+      - name: Restrict signing to this fork's main branch and release tags
+        if: env.SIGN_ARTIFACT != 'true'
+        run: exit 1
       - name: Download only the selected base installer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -203,49 +212,44 @@ jobs:
           fi
           sudo apt-get update
           sudo apt-get install -y osslsigncode
-          gh release download "$BASE_TAG" --pattern "SharkyWoA-sheng-installer-$BASE_TAG.zip" --output "$RUNNER_TEMP/base.zip"
+          if ! gh release download "$BASE_TAG" --pattern "SharkyWoA-sheng-installer-$BASE_TAG.zip" --output "$RUNNER_TEMP/base.zip"; then
+            echo "[INFO] Base release not found in $GITHUB_REPOSITORY; falling back to upstream SharkyWoA/SharkyWoA-sheng."
+            rm -f "$RUNNER_TEMP/base.zip"
+            curl -fL "https://github.com/SharkyWoA/SharkyWoA-sheng/releases/download/$BASE_TAG/SharkyWoA-sheng-installer-$BASE_TAG.zip" -o "$RUNNER_TEMP/base.zip"
+          fi
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-arm64
           path: inputs/adreno
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-d3d11-dxvk-arm64x
           path: inputs/adreno
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-d3d11-dxvk-x86-wow64
           path: inputs/adreno
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: winadreno740-mesa-arm64x
           path: inputs/adreno
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: winadreno740-mesa-x86-wow64
           path: inputs/adreno
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-d3d12-arm64x
           path: inputs/adreno
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-d3d12-x86-wow64
           path: inputs/adreno
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-opencl-arm64x
           path: inputs/adreno
       - uses: actions/download-artifact@v4
-        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-opencl-x86-wow64
           path: inputs/adreno
@@ -272,35 +276,30 @@ jobs:
           path: inputs/uefi
       - name: Sign, verify and package
         env:
-          # Packaging always signs the installer.  A non-publishing CI run still
-          # needs the pinned project certificate so Signer can verify the package.
-          # Publication is controlled separately by PUBLISH below.
-          CERT_B64: ${{ secrets.WINSHENG_SIGN_CERT_PEM || '' }}
-          KEY_B64: ${{ secrets.WINSHENG_SIGN_KEY_PEM || '' }}
+          CERT_B64: ${{ env.SIGN_ARTIFACT == 'true' && secrets.WINSHENG_SIGN_CERT_V2_PEM || '' }}
+          KEY_B64: ${{ env.SIGN_ARTIFACT == 'true' && secrets.WINSHENG_SIGN_KEY_V2_PEM || '' }}
           NOTES_ZH: ${{ inputs.notes_zh }}
           NOTES_EN: ${{ inputs.notes_en }}
           REBUILT: ${{ needs.build-uefi.result }}
-          REBUILT_ADRENO: ${{ needs.adreno740.result }}
         shell: bash
         run: |
           umask 077
           cert=$(mktemp -d)
           trap 'rm -rf "$cert"' EXIT
-          if [[ -z "$CERT_B64" || -z "$KEY_B64" ]]; then
-            echo "::error::Packaging requires WINSHENG_SIGN_CERT_PEM and WINSHENG_SIGN_KEY_PEM"
+          if [[ "$SIGN_ARTIFACT" != true || -z "$CERT_B64" || -z "$KEY_B64" ]]; then
+            echo "::error::Signing requires an authorized ref, WINSHENG_SIGN_CERT_V2_PEM and WINSHENG_SIGN_KEY_V2_PEM"
             exit 1
           fi
           printf '%s' "$CERT_B64" | base64 --decode > "$cert/winsheng_test.pem"
           printf '%s' "$KEY_B64" | base64 --decode > "$cert/winsheng_test.key"
-          expected=993b12a0dda81fa6da064d64409584b06b8b68f1af5a3d2a8f2fdc6a3541f497
+          expected=20e5add347cb79a9c02da875fd1f183ec365316bf69519935f4fc18305deab83
           unset CERT_B64 KEY_B64
           extra=()
           if [[ "$REBUILT" == success ]]; then extra+=(--uefi-dir inputs/uefi); fi
-          if [[ "$REBUILT_ADRENO" == success ]]; then extra+=(--adreno-dir inputs/adreno); fi
           python3 scripts/assemble_release.py --tag "$TAG" --base-zip "$RUNNER_TEMP/base.zip" \
             --cert-dir "$cert" --expected-cert-sha256 "$expected" --output-dir release \
             --modular-drivers-dir inputs/modular/drivers --tools-dir inputs/modular/tools \
-            --iris-mft-dir inputs/iris --winui3-dir inputs/ui \
+            --adreno-dir inputs/adreno --iris-mft-dir inputs/iris --winui3-dir inputs/ui \
             --pen-dir inputs/pen --notes-zh="$NOTES_ZH" --notes-en="$NOTES_EN" "${extra[@]}"
           (cd release && sha256sum --check ./*.zip.sha256)
       - uses: actions/upload-artifact@v4
