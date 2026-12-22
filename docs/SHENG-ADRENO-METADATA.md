@@ -4,7 +4,7 @@ The 2.19.15.0 driver publishes the sheng hardware metadata from the KMD. It keep
 
 The published properties are C510v2, TSMC 4 nm, 6 shader processors, chip ID 0x43050A01, 128 MiB reserved video memory, 8448 MT/s, Xiaomi board vendor, detected memory vendor, 64-bit width, and LPDDR5 or LPDDR5X tags from the SMBIOS record. The raw SMBIOS parser is bounded and rejects malformed records. It does not invent TDP, ROP/TMU, silicon revision, serial number, part number, or production week when the platform does not provide verified values.
 
-CI applies `scripts/adreno740-shared-memory.patch`, `scripts/adreno740-vram-test.patch` and `scripts/adreno740-fault-recovery.patch` in that order. The effective transfer rate is a fixed display value based on a 4224 MHz clock plan. The driver does not change clocks. CPU-Z ARM64 1.06 may display 1056 MHz and omit custom PnP fields.
+CI applies `scripts/adreno740-shared-memory.patch`, `scripts/adreno740-vram-test.patch`, `scripts/adreno740-fault-recovery.patch` and `scripts/adreno740-panel-vsync.patch` in that order. The effective transfer rate is a fixed display value based on a 4224 MHz clock plan. The driver does not change clocks. CPU-Z ARM64 1.06 may display 1056 MHz and omit custom PnP fields.
 
 ## 2.19.16.0 fault recovery test build
 
@@ -25,3 +25,9 @@ GPU address changes and VidMm mapping updates now finish under the buffer lock. 
 The package pairs upstream Adreno740-KMD 69cff96 with the MDSS interrupt in the updated UEFI. The driver falls back to a software timer when hardware VSYNC is unavailable. The 128 MiB reservation and the 8448 MT/s memory reporting setting are unchanged.
 
 Clearing a GPU address in GemInfo now holds the detached mapping's address-space reference until the common cleanup releases both mutexes and the temporary buffer reference. The VidMm host test checks the lock and reference counts after the call. A hardware login test is still needed to verify the earlier APC_INDEX_MISMATCH report.
+
+## 2.19.23.0 shared panel VSYNC recovery
+
+Late shared MDSS interrupts can repeatedly restart the 20 ms watchdog. If three distinct hardware edges expire within 500 ms while the panel is visible and its interrupt mask is intact, the driver switches to the existing scanline-corrected timer at 60, 120 or 144 Hz. A single continuous outage counts once. Low-power entry or driver restart clears the selection so hardware timing can be retried.
+
+The MPO log field `timerOnly=1` indicates this mode. In that mode `swWd` counts scheduled software ticks. Direct MDSS interrupts and external DisplayPort timing are unchanged. Run `tests/test_vsync.py` in the patched KMD tree to exercise the watchdog and timer transitions.

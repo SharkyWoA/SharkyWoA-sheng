@@ -50,8 +50,8 @@ jobs:
           persist-credentials: false
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
-      - name: Apply sheng memory, SGVR and fault recovery patches
-        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch ../../../scripts/adreno740-fault-recovery.patch
+      - name: Apply sheng memory, SGVR, recovery and panel VSYNC patches
+        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch ../../../scripts/adreno740-fault-recovery.patch ../../../scripts/adreno740-panel-vsync.patch
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_gpu_host.c drivers/adreno740/kmd/src/a740_sched.c drivers/adreno740/kmd/src/dp.c drivers/adreno740/umd/d3d12/fd740_d3d12umd.c -o /tmp/test_gpu && /tmp/test_gpu
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_dp_audio_host.c drivers/adreno740/kmd/src/dp.c -o /tmp/test_dp_audio && /tmp/test_dp_audio
@@ -98,8 +98,8 @@ jobs:
           persist-credentials: false
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
-      - name: Apply sheng memory, SGVR and fault recovery patches
-        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch ../../../scripts/adreno740-fault-recovery.patch
+      - name: Apply sheng memory, SGVR, recovery and panel VSYNC patches
+        run: git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch ../../../scripts/adreno740-vram-test.patch ../../../scripts/adreno740-fault-recovery.patch ../../../scripts/adreno740-panel-vsync.patch
       - name: Patch internal EDID monitor name (sheng)
         shell: powershell
         run: |
