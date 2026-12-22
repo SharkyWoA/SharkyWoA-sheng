@@ -67,6 +67,16 @@ class RangeTests(Workspace):
 
 
 class DeploymentTests(Workspace):
+    def test_pull_ci_does_not_require_local_iso(self):
+        args = ['prepare_win11_deploy.py', '--iso', str(self.root / 'missing.iso')]
+        with patch.object(deploy, 'prepare') as prepare:
+            with patch.object(deploy.sys, 'argv', args), self.assertRaises(FileNotFoundError):
+                deploy.main()
+            prepare.assert_not_called()
+            with patch.object(deploy.sys, 'argv', args + ['--pull-ci']):
+                self.assertEqual(deploy.main(), 0)
+            prepare.assert_called_once_with(deploy.ROOT, True)
+
     def fixture(self):
         dist = self.root / 'dist'
         for driver in deploy.verify.REQUIRED_DRIVERS:

@@ -100,7 +100,7 @@ def main() -> int:
     ap.add_argument('--iso', type=Path, default=Path.home() / 'Downloads/Windows11_Client_arm64_en-us_26300_9457.iso')
     ap.add_argument('--pull-ci', action='store_true', help='Use the latest successful main release packaging run from ' + REPO)
     args = ap.parse_args()
-    if not args.iso.is_file():
+    if not args.pull_ci and not args.iso.is_file():
         raise FileNotFoundError(f'Windows 11 ARM64 ISO not found: {args.iso}')
     print(f'[OK] Deployment bundle staged at {prepare(ROOT, args.pull_ci)}')
     return 0

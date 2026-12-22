@@ -8,6 +8,7 @@ on:
       - '.gitmodules'
       - 'scripts/adreno740-*.patch'
       - 'scripts/driver_identity.py'
+      - 'scripts/driver_inf_labels.py'
       - 'tests/replay_adreno_fault.py'
       - 'drivers/GptGuard'
       - 'tests/test_opencl_priority.c'
@@ -21,6 +22,7 @@ on:
       - '.gitmodules'
       - 'scripts/adreno740-*.patch'
       - 'scripts/driver_identity.py'
+      - 'scripts/driver_inf_labels.py'
       - 'tests/replay_adreno_fault.py'
       - 'drivers/GptGuard'
       - 'tests/test_opencl_priority.c'
@@ -66,6 +68,7 @@ jobs:
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/kmd/tests/test_disp_cursor_host.c drivers/adreno740/kmd/src/disp_mpo.c drivers/adreno740/kmd/src/dp.c -o /tmp/test_disp_cursor && /tmp/test_disp_cursor
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_msm_present_host.c -o /tmp/test_msm_present && /tmp/test_msm_present
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/umd/d3d11/tests/test_d3d11_dxvk_host.c -o /tmp/test_d3d11_dxvk_new && /tmp/test_d3d11_dxvk_new
+      - run: CC=clang-18 python3 drivers/adreno740/umd/d3d11/tests/test_resource_convert.py
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror tests/test_uefi_flash_host.c -o /tmp/test_uefi_flash_host && /tmp/test_uefi_flash_host
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/GptGuard/tests/test_gpt_guard_host.c -o /tmp/test_gpt_guard_host && /tmp/test_gpt_guard_host
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_memory_host.c -o /tmp/test_memory && /tmp/test_memory

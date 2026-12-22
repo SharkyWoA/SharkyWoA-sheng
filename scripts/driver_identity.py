@@ -3,10 +3,12 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from scripts.driver_inf_labels import DEVICE_KEYS, DEVICE_LABELS
+
 MODEL = 'Xiaomi Pad 6S Pro'
-GPU = 'Qualcomm(R) Adreno(TM) 740'
+GPU = DEVICE_LABELS['Adreno740']
 LABELS = {
-    'Adreno740': dict(Provider=MODEL, Desc=GPU, Disk=GPU + ' Driver Disk'),
+    'Adreno740': dict(Provider=MODEL, Disk=GPU + ' Driver Disk'),
     'AndroidUsb': dict(ProviderName='Xiaomi', DiskName=MODEL + ' Android USB Driver'),
     'WinShengFpc': dict(ManufacturerName='Xiaomi', DiskName=MODEL + ' Fingerprint Driver',
                         DeviceDesc='FPC1553 Fingerprint Sensor'),
@@ -17,25 +19,26 @@ LABELS = {
     'M80pKeys': dict(Provider='Xiaomi'),
     'QcomAudio': {
         'MfgName': 'Qualcomm',
-        'QcomAudio.DeviceDesc': 'Qualcomm(R) Aqstic(TM) Audio Adapter Device',
         'QcomAudio.SvcDesc': 'Qualcomm(R) Aqstic(TM) Audio Adapter Driver',
     },
     'QcomCpuPerf': dict(Manufacturer='Qualcomm', Description='Qualcomm(R) CPU Performance Feedback Device'),
-    'QcomCamera': dict(DeviceDesc='Qualcomm(R) Spectra(TM) ISP Camera Platform Device'),
-    'QcomIris': dict(Mfg='Qualcomm', DevDesc='Qualcomm(R) Iris Video Codec Device',
-                     SvcDesc='Qualcomm(R) Iris Video Codec Driver'),
+    'QcomCamera': {},
+    'QcomIris': dict(Mfg='Qualcomm', SvcDesc='Qualcomm(R) Iris Video Codec Driver'),
     'QcomPower': dict(ProviderName=MODEL, ManufacturerName='Qualcomm', DiskName=MODEL + ' Battery Driver',
-                      DeviceName='Qualcomm(R) Power Management Battery Miniclass Device',
                       ServiceDesc='Qualcomm(R) Power Management Battery Miniclass Driver'),
     'ShengKeys': dict(ProviderName=MODEL, ManufacturerName='Xiaomi', DiskName=MODEL + ' Button Driver',
                       DeviceName=MODEL + ' Power and Volume Buttons', ServiceDesc=MODEL + ' Button HID Driver'),
-    'QcomSensors': dict(ManufacturerName='Qualcomm', DeviceDesc='Qualcomm(R) Sensor Platform Device'),
-    'QcomUsb': dict(ManufacturerName='Qualcomm', DeviceDesc='Qualcomm(R) USB Type-C Device'),
+    'QcomSensors': dict(ManufacturerName='Qualcomm'),
+    'QcomUsb': dict(ManufacturerName='Qualcomm'),
     'QcomBt7850': dict(ProviderName=MODEL, ManufacturerName='Qualcomm', DiskName=MODEL + ' Bluetooth Driver',
                        DeviceName='Qualcomm(R) Bluetooth Device', ServiceDesc='Qualcomm(R) Bluetooth UART Transport Driver'),
-    'QcomWcn7850': dict(ManufacturerName='Qualcomm', DeviceDesc='Qualcomm(R) WCN7850 Wireless Connectivity Device'),
-    'SM8550Perf': dict(ManufacturerName='Qualcomm', DeviceDesc='Qualcomm(R) CPU Performance and Thermal Management Device'),
+    'QcomWcn7850': dict(ManufacturerName='Qualcomm'),
+    'SM8550Perf': dict(ManufacturerName='Qualcomm'),
 }
+
+# Share upstream model names while keeping the fork's provider and version rules.
+for package, key in DEVICE_KEYS.items():
+    LABELS[package][key] = DEVICE_LABELS[package]
 
 
 def stage_inf(src: Path, dst: Path):
