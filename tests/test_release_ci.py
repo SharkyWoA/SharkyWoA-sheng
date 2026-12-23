@@ -265,7 +265,7 @@ class Workflows(unittest.TestCase):
         self.assertIs(options["publish_release"]["default"], False)
         env = self.release["jobs"]["assemble-and-release"]["env"]
         self.assertIn("github.ref == 'refs/heads/main'", env["SIGN_ARTIFACT"])
-        self.assertIn("github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng'", env["SIGN_ARTIFACT"])
+        self.assertIn("github.repository == 'ZnCl2-Juenfy/Windows-11-ARM64-For-Sheng'", env["SIGN_ARTIFACT"])
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", env["SIGN_ARTIFACT"])
         self.assertNotIn("PUBLISH", env["SIGN_ARTIFACT"])
         self.assertNotIn("inputs.publish_release", env["SIGN_ARTIFACT"])
@@ -281,7 +281,7 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(list(workflow[True]), ["workflow_dispatch"])
                 job = workflow["jobs"][artifact]
                 self.assertIn("github.ref == 'refs/heads/main'", job["if"])
-                self.assertIn("github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng'", job["if"])
+                self.assertIn("github.repository == 'ZnCl2-Juenfy/Windows-11-ARM64-For-Sheng'", job["if"])
                 steps = job["steps"]
                 build_step = next(s for s in steps if "build_all_drivers.py" in s.get("run", ""))
                 self.assertIn("--only " + name + " --unsigned", build_step["run"])

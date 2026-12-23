@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   qcompower-dev:
-    if: github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng' && github.ref == 'refs/heads/main'
+    if: github.repository == 'ZnCl2-Juenfy/Windows-11-ARM64-For-Sheng' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

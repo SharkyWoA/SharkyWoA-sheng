@@ -191,7 +191,7 @@ jobs:
       BASE_TAG: ${{ inputs.base_blobs_tag || 'v1.9.2' }}
       PUBLISH: ${{ github.event_name == 'push' || inputs.publish_release }}
       SIGN_ARTIFACT: >-
-        ${{ github.repository == 'ZnCl2-Juenfy/SharkyWoA-sheng' &&
+        ${{ github.repository == 'ZnCl2-Juenfy/Windows-11-ARM64-For-Sheng' &&
             ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
              (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) }}
       DRAFT: ${{ github.event_name == 'push' || inputs.draft }}
