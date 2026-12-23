@@ -30,7 +30,7 @@ NovatekTouch         = { repo = "ZnCl2-Juenfy/NovatekTouch",         branch = "m
 NanosicKeyboard      = { repo = "SharkyWoA/NanosicKeyboard",      branch = "main", role = "keyboard-touchpad",     submodule = "drivers/NanosicKeyboard" }
 FpcFingerprint       = { repo = "SharkyWoA/FpcFingerprint",       branch = "main", role = "fingerprint-wbdi",      submodule = "drivers/FpcFingerprint" }
 QcomWcn7850          = { repo = "SharkyWoA/QcomWcn7850",          branch = "main", role = "wifi-bt",               submodule = "drivers/QcomWcn7850" }
-QcomAudio            = { repo = "SharkyWoA/QcomAudio",            branch = "main", role = "audio-adsp-battmgr",    submodule = "drivers/QcomAudio" }
+QcomAudio            = { repo = "ZnCl2-Juenfy/QcomAudio",            branch = "main", role = "audio-adsp-battmgr",    submodule = "drivers/QcomAudio" }
 QcomPower            = { repo = "ZnCl2-Juenfy/QcomPower",            branch = "main", role = "power-battery-keys",    submodule = "drivers/QcomPower" }
 QcomSensors          = { repo = "SharkyWoA/QcomSensors",          branch = "main", role = "sensors-als-hall",      submodule = "drivers/QcomSensors" }
 QcomCamera           = { repo = "ZnCl2-Juenfy/QcomCamera",           branch = "main", role = "camera",                submodule = "drivers/QcomCamera" }
