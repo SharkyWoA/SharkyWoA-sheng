@@ -143,6 +143,8 @@ jobs:
           if-no-files-found: error
 
   build-uefi:
+    env:
+      SHENG_SGVR_INSTALLER: "1"
     if: github.event_name == 'push' || inputs.rebuild_uefi
     runs-on: ubuntu-24.04
     steps:

@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.driver_identity import stage_inf
+from scripts.driver_inf_labels import stage_inf
 from scripts.patch_sm8550perf_turbo import stage_perf
 from scripts.release_signing import KIT, ROOT, Signer, tool
 from scripts import verify_release_package as verify
@@ -193,7 +193,7 @@ def main():
                              ("WIN_DLLTOOL", "llvm-dlltool", "opt/llvm/bin")):
         os.environ[var] = tool(var, f"/opt/homebrew/{prefix}/{exe}", exe + "-18", exe)
         print(var, os.environ[var], flush=True)
-    signer = None if args.unsigned else Signer(args.cert_dir)
+    signer = None if args.unsigned else Signer(args.cert_dir, generate=True)
     if signer:
         os.environ["OSSLSIGNCODE"] = signer.ossl
         print("OSSLSIGNCODE", signer.ossl, "certificate SHA-256", signer.sha256, flush=True)
