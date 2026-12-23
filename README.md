@@ -37,7 +37,7 @@ Both drivers must be updated together. Contract: `src/WinShengFpcWakeIpc.h`, byt
 
 ## Automatic bypass charging
 
-Turn on **Auto bypass** below **Flashlight** in Control Center. When plugged in, Control Center requests bypass **as soon as the battery level is below the slider setting**. At or above that setting, it requests normal charging.
+Turn on **Auto bypass** below **Flashlight** in Control Center and set a battery threshold from 20% to 100%. When plugged in, the current logic is **request bypass while the battery level is below the threshold, then request normal charging at or above it**. This does not mean bypass starts only after charging up to the threshold. Control Center sends the request through the battery driver. Actual charging behavior still depends on firmware and power-management policy.
 
 - **80% setting**: At 79%, Control Center requests bypass. At 80% or higher, normal charging applies.
 - **100% setting**: Charging can stop even at 60%. **Turn off Auto bypass to keep charging to 100%.**
