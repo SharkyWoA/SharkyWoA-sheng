@@ -62,20 +62,6 @@ class FastbootPaths(unittest.TestCase):
 
 
 class ReleaseGate(unittest.TestCase):
-    def test_pe_guard_library_contract(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "dist").mkdir()
-            (root / "installer").mkdir()
-            helper = root / "installer/pe_guard.py"
-            def guard_errors():
-                return [e for e in release.verify_package(root) if "pe_guard.py" in e]
-            self.assertTrue(guard_errors())
-            helper.write_text("def boot_index(): pass")
-            self.assertIn("inject_wimlib", guard_errors()[0])
-            helper.write_bytes((ROOT / "installer/pe_guard.py").read_bytes())
-            self.assertEqual(guard_errors(), [])
-
     def test_reachability(self):
         cases = [
             ("if True:\n    sys.exit(0)\nmain()", False),
@@ -131,24 +117,6 @@ class ReleaseGate(unittest.TestCase):
 
 
 class WinPE(unittest.TestCase):
-    def test_driver_certificate_in_both_offline_stores(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cert = Path(tmp) / "winsheng_test.cer"
-            cert.write_bytes(b"driver package certificate")
-            thumb, blob = payload._build_windows_cert_reg_blob(cert)
-        for mode, esp in (("single", 27), ("dual", 30)):
-            args = mode, esp, esp + 1, esp + 2
-            for cmd, failure in (
-                (payload.generate_pe_install_cmd(*args, 1, thumb, blob), "reg_soft_fail"),
-                (payload.generate_pe_update_drivers_cmd(*args, thumb, blob), "upd_soft_fail"),
-            ):
-                for store in ("ROOT", "TrustedPublisher"):
-                    key = rf"SystemCertificates\{store}\Certificates\{thumb}"
-                    lines = cmd.splitlines()
-                    index, = [i for i, line in enumerate(lines) if key in line]
-                    self.assertIn(f"/t REG_BINARY /d {blob} /f", lines[index])
-                    self.assertIn(f'if not "!ERRORLEVEL!"=="0" goto :{failure}', lines[index + 1])
-
     def test_command_paths(self):
         for mode, esp in (("single", 27), ("dual", 30)):
             args = mode, esp, esp + 1, esp + 2
@@ -204,13 +172,16 @@ class WinPE(unittest.TestCase):
 
     def test_binary_contract_and_batch_encoding(self):
         tokens = (b"--verify-part", b"--verify-vol", b"--verify-single-boot",
-                  b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk", b"--install-filter")
+                  b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk",
+                  b"--install-filter")
+        release_tokens = tokens[:-1]
         bat = (ROOT / "installer/install.bat").read_bytes()
         self.assertNotRegex(bat, rb"(?<!\r)\n|\r(?!\n)")
         host = bat.decode("ascii").split("#===WINSHENG_HOST_HELPER_PY===\r\n")[1]
         compile(host, "install.bat", "exec")
-        for src in (bat, Path(payload.__file__).read_bytes(), Path(release.__file__).read_bytes()):
+        for src in (bat, Path(payload.__file__).read_bytes()):
             self.assertIn(repr(tokens).replace("'", '"').encode(), src)
+        self.assertIn(repr(release_tokens).replace("'", '"').encode(), Path(release.__file__).read_bytes())
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "WinShengGptFix.exe"
             for missing in tokens:

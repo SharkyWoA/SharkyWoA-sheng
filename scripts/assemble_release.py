@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import lzma
-import struct
-import zlib
 from email.utils import parsedate_to_datetime
 import os
 from pathlib import Path
@@ -22,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from installer import ensure_fastboot
 from scripts import verify_release_package as verify
 from scripts.build_all_drivers import PEN_FILES, SURFACE_FILES
-from scripts.driver_identity import stage_inf
 from scripts.release_signing import ROOT, Signer
 
 PREFIX = "SharkyWoA-sheng"
@@ -38,19 +34,17 @@ def junk(name):
     return name in (".DS_Store", "__pycache__") or name.startswith("._") or name.endswith(".pyc")
 
 
-def seed(base, dist, include_uefi):
+def seed(base, dist, include_uefi, include_adreno=False):
     required = {PRESENT, *(FPC + name for name in FPC_STATIC)}
     if include_uefi:
         required.update(UEFI)
+    static_dirs = STATIC_DIRS + (("drivers/Adreno740/",) if include_adreno else ())
     with zipfile.ZipFile(base) as archive:
         prefix = PREFIX + "/dist/"
         manifest = archive.read(prefix + "SHA256SUMS.txt").decode("utf-8")
         sums = {}
         for line in manifest.splitlines():
             digest, name = line.split("  ", 1)
-            # Windows zipfile normalizes backslashes before member validation.
-            if "\\" in name or ":" in name:
-                raise ValueError(f"Unsafe base checksum entry {name}")
             if name in sums or not re.fullmatch("[a-f0-9]{64}", digest):
                 raise ValueError(f"Invalid base checksum entry {name}")
             sums[name] = digest
@@ -59,7 +53,7 @@ def seed(base, dist, include_uefi):
             if info.is_dir() or not info.filename.startswith(prefix):
                 continue
             rel = info.filename[len(prefix):]
-            if rel not in required and not rel.startswith(STATIC_DIRS):
+            if rel not in required and not rel.startswith(static_dirs):
                 continue
             parts = rel.split("/")
             if any(junk(p) for p in parts) or rel == "firmware/fpcsheng.elf":
@@ -76,13 +70,13 @@ def seed(base, dist, include_uefi):
             if verify.sha256_file(dst) != sums.get(rel):
                 raise ValueError(f"Base checksum mismatch: {rel}")
         for name in sums:
-            if (name.startswith(STATIC_DIRS) and name != "firmware/fpcsheng.elf"
+            if (name.startswith(static_dirs) and name != "firmware/fpcsheng.elf"
                     and not any(junk(part) for part in name.split("/")) and name.casefold() not in seen):
                 raise ValueError(f"Missing base member {name}")
         for name in required:
             if not (dist / name).is_file():
                 raise FileNotFoundError(name)
-        for name in STATIC_DIRS:
+        for name in static_dirs:
             if not (dist / name).is_dir():
                 raise FileNotFoundError(name)
 
@@ -115,17 +109,16 @@ def platform_tools(source, tools, work):
         shutil.copyfile(source / name, target / name)
 
 
-
 def drivers(args, signer, dist):
     # Deliberately ignore all upstream signatures, catalogs and unlisted files.
     for name, files in verify.REQUIRED_DRIVER_BINARIES.items():
-        if name == verify.WIFI:
+        if name == verify.WIFI or (name == "Adreno740" and args.adreno_dir is None):
             continue
         target = dist / "drivers" / name
         target.mkdir(exist_ok=True)
         src = args.adreno_dir if name == "Adreno740" else args.modular_drivers_dir / name
         inf = "WinShengFpc.inf" if name == "FpcFingerprint" else name + ".inf"
-        stage_inf(src / inf, target / inf)
+        shutil.copyfile(src / inf, target / inf)
         for file in files:
             if name == "FpcFingerprint" and file in FPC_STATIC:
                 continue
@@ -244,38 +237,6 @@ def release_notes(zh, en, checksum):
 """
 
 
-def check_feedback(dist):
-    """Check both single-boot and dual-boot firmware for the paired CPU driver."""
-    for fd_name, img_name in zip(verify.REQUIRED_UEFI_FDS, verify.REQUIRED_UEFI_IMGS):
-        fd = (dist / fd_name).read_bytes()
-        image = (dist / img_name).read_bytes()
-        stream = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        kernel = stream.decompress(image[4096:], 17 * 1024 * 1024)
-        if not stream.eof or not kernel.endswith(fd):
-            raise ValueError(f"{img_name} does not contain {fd_name}")
-        start = fd.find(bytes.fromhex('5d00000001'))
-        if start < 0:
-            raise ValueError(f"{fd_name} has no supported LZMA firmware volume")
-        decoder = lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=128 * 1024 * 1024)
-        payload = decoder.decompress(fd[start:], max_length=64 * 1024 * 1024)
-        if not decoder.eof:
-            raise ValueError(f"Incomplete or oversized firmware volume in {fd_name}")
-        pos = payload.find(b'SHNGPMU1') - 16
-        if pos < 0:
-            raise ValueError(f"{fd_name} lacks the SHNGPMU1 CPU feedback table required by QcomCpuPerf. "
-                             "Rebuild UEFI with SHENG_SGVR_INSTALLER=1 or select a compatible base.")
-        length = int.from_bytes(payload[pos+4:pos+8], 'little')
-        aml = payload[pos:pos+length]
-        base = 0x93FFFF000 if fd_name == 'SILICIUM_UEFI.fd' else 0xA3FFFF000
-        resource = struct.pack('<5Q', 0, base, base+4095, 0, 4096)
-        if (aml[:4] != b'SSDT' or len(aml) != length or sum(aml) % 256
-                or aml.count(b'SHNG0010') != 1 or aml.count(resource) != 1
-                or aml.count(b'_CPC') != 8 or aml.count(b'_PSD') != 8
-                or struct.pack('<BH', 11, 3187) not in aml):
-            raise ValueError(f"Invalid CPU feedback table in {fd_name}")
-        print(f"Verified {img_name} and {fd_name} CPU feedback at {base:#x}")
-
-
 def assemble(args):
     if not re.fullmatch(r"v[0-9][A-Za-z0-9._+-]*", args.tag) or ".." in args.tag or args.tag.endswith("."):
         raise ValueError("Expected a release tag such as v1.9.2")
@@ -294,12 +255,11 @@ def assemble(args):
         work = Path(tmp)
         root = work / PREFIX
         dist = root / "dist"
-        seed(args.base_zip, dist, args.uefi_dir is None)
+        seed(args.base_zip, dist, args.uefi_dir is None, args.adreno_dir is None)
         if args.uefi_dir:
             for name in UEFI:
                 shutil.copyfile(args.uefi_dir / name, dist / name)
-        check_feedback(dist)
-        for name in ("LICENSE", "README.md", "README.en.md", "Update-OnTablet.bat", "components.toml"):
+        for name in ("LICENSE", "README.md", "README.zh-CN.md", "Update-OnTablet.bat", "components.toml"):
             shutil.copyfile(ROOT / name, root / name)
         for name in ("docs", "installer", "scripts"):
             copy_tree(ROOT / name, root / name)
@@ -325,8 +285,9 @@ def assemble(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tag", required=True)
-    for arg in ("base-zip", "modular-drivers-dir", "adreno-dir", "iris-mft-dir", "winui3-dir", "pen-dir", "cert-dir"):
+    for arg in ("base-zip", "modular-drivers-dir", "iris-mft-dir", "winui3-dir", "pen-dir", "cert-dir"):
         ap.add_argument("--" + arg, type=Path, required=True)
+    ap.add_argument("--adreno-dir", type=Path)
     ap.add_argument("--tools-dir", "--native-tools-dir", type=Path)
     ap.add_argument("--platform-tools-dir", type=Path)
     ap.add_argument("--uefi-dir", type=Path)

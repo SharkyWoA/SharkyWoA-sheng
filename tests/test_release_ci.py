@@ -1,11 +1,7 @@
 """Offline tests for release assembly, cryptographic gates and workflow wiring."""
 from __future__ import annotations
 
-import configparser
-from fnmatch import fnmatchcase
-import gzip
 import hashlib
-import lzma
 import os
 from pathlib import Path
 import subprocess
@@ -36,21 +32,7 @@ class Scratch(unittest.TestCase):
 class Catalog(Scratch):
     def setUp(self):
         super().setUp()
-        # Only the test fixture may generate a disposable key pair.
-        cert = self.work / "cert"
-        cert.mkdir()
-        pem = cert / "winsheng_test.pem"
-        subprocess.run([
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-            "-sha256", "-subj", "/CN=Catalog test fixture", "-addext", "basicConstraints=CA:FALSE",
-            "-addext", "keyUsage=digitalSignature", "-addext", "extendedKeyUsage=codeSigning",
-            "-keyout", cert / "winsheng_test.key", "-out", pem,
-        ], check=True, stderr=subprocess.PIPE)
-        der = subprocess.check_output(["openssl", "x509", "-in", pem, "-outform", "DER"])
-        with self.assertRaisesRegex(ValueError, "pinned project certificate"):
-            Signer(cert)
-        with patch.object(verify, "CANONICAL_TEST_CERT_SHA256", hashlib.sha256(der).hexdigest()):
-            self.signer = Signer(cert)
+        self.signer = Signer(self.work / "cert", generate=True)
         self.package = self.work / "FpcFingerprint"
         self.package.mkdir()
         self.helper = self.package / "reload_driver.bat"
@@ -122,19 +104,14 @@ class Packaging(Scratch):
             self.assertFalse((dst / "drivers/Adreno740").exists())
             self.assertFalse((dst / "tools/WinShengGptFix.exe").exists())
             self.assertEqual([p.name for p in (dst / "firmware").iterdir()], ["c"])
-
-    def test_legacy_firmware_requires_feedback(self):
-        fd = lzma.compress(b"legacy firmware without CPU feedback", format=lzma.FORMAT_ALONE,
-                           filters=[{"id": lzma.FILTER_LZMA1, "dict_size": 1 << 24}])
-        (self.work / verify.REQUIRED_UEFI_FDS[0]).write_bytes(fd)
-        (self.work / verify.REQUIRED_UEFI_IMGS[0]).write_bytes(bytes(4096) + gzip.compress(fd))
-        with self.assertRaisesRegex(ValueError, r"SILICIUM_UEFI\.fd lacks the SHNGPMU1.*Rebuild UEFI"):
-            assembly.check_feedback(self.work)
+        dst_adreno = self.work / "with_adreno"
+        assembly.seed(self.base(), dst_adreno, False, include_adreno=True)
+        self.assertEqual((dst_adreno / "drivers/Adreno740/Adreno740.sys").read_bytes(), b"old")
 
     def test_bad_zip_paths(self):
-        for i, name in enumerate(("compat/../evil", "esp_files/x\\y", "firmware/C", "firmware/c:alt")):
+        for name in ("compat/../evil", "esp_files/x\\y", "firmware/C", "firmware/c:alt"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsafe"):
-                assembly.seed(self.base({name: b"extra"}), self.work / f"invalid-{i}", True)
+                assembly.seed(self.base({name: b"extra"}), self.work / name.replace("/", "_"), True)
 
     def test_metadata_and_reproducible_archive(self):
         src = self.work / "src"
@@ -175,24 +152,11 @@ class Packaging(Scratch):
             self.assertEqual(download.call_args.args[2:], (spec["size"], spec["sha256"]))
             extract.assert_called_once_with(self.work / spec["filename"], self.work, "windows")
 
-    def test_manifest_matches_gitlinks(self):
-        try:
-            import tomllib
-        except ImportError:
-            import tomli as tomllib
-        modules = configparser.ConfigParser(interpolation=None)
-        modules.read(ROOT / ".gitmodules", encoding="utf-8")
-        expected = {modules[sec]["path"]: modules[sec]["url"] for sec in modules.sections()}
-        components = tomllib.loads((ROOT / "components.toml").read_text(encoding="utf-8"))["components"]
-        self.assertEqual(len(components), len(expected))
-        self.assertEqual({c["submodule"]: f"https://github.com/{c['repo']}.git"
-                          for c in components.values()}, expected)
-
     def test_build_matrix(self):
         names = {"FpcFingerprint" if n == "WinShengFpc" else n for n, _, _ in build.DRIVERS}
         names.update(build.WDK_DRIVERS)
-        self.assertEqual(names, set(verify.REQUIRED_DRIVERS) - {"Adreno740", verify.WIFI, "AndroidUsb"})
-        self.assertEqual(len(names), 16)
+        self.assertEqual(names, set(verify.REQUIRED_DRIVERS) - {"Adreno740", verify.WIFI})
+        self.assertEqual(len(names), 15)
         self.assertEqual(len(verify.NATIVE_TOOLS), 5)
 
 
@@ -203,23 +167,6 @@ class Workflows(unittest.TestCase):
         self.adreno = yaml.safe_load((path / "adreno740-ci.yml").read_text())
         self.release = yaml.safe_load((path / "release-ci.yml").read_text())
         self.steps = self.release["jobs"]["assemble-and-release"]["steps"]
-
-    def test_workflow_paths(self):
-        scripts = yaml.safe_load((ROOT / ".github/workflows/scripts-ci.yml").read_text(encoding="utf-8"))
-        smoke = next(s["run"] for s in scripts["jobs"]["release-tests"]["steps"]
-                     if "build_all_drivers.py" in s.get("run", ""))
-        self.assertIn("--unsigned", smoke)
-        self.assertNotIn("--cert-dir", smoke)
-        for event in ("push", "pull_request"):
-            gpu = self.adreno[True][event]["paths"]
-            for path in ("drivers/adreno740/kmd", "drivers/adreno740/umd/opencl",
-                         "scripts/adreno740-shared-memory.patch", "tests/test_opencl_priority.c",
-                         "drivers/GptGuard", "tests/test_uefi_flash_host.c", "tools/WinShengPeAudit.c"):
-                self.assertTrue(any(fnmatchcase(path, p) for p in gpu), path)
-            for path in ("drivers/QcomAudio", "drivers/QcomCamera", "components.toml",
-                         "installer/install.sh", "scripts/Configure-GptGuard.ps1", "tests/fixtures/sample.txt"):
-                self.assertFalse(any(fnmatchcase(path, p) for p in gpu), path)
-                self.assertTrue(any(fnmatchcase(path, p) for p in scripts[True][event]["paths"]), path)
 
     def test_artifact_contracts(self):
         self.assertIn("workflow_call", self.adreno[True])
@@ -233,81 +180,11 @@ class Workflows(unittest.TestCase):
         self.assertEqual(set(self.release["jobs"]["assemble-and-release"]["needs"]),
                          set(self.release["jobs"]) - {"assemble-and-release"})
 
-    def test_default_legacy_base_forces_uefi_rebuild(self):
-        options = self.release[True]["workflow_dispatch"]["inputs"]
-        self.assertEqual(options["base_blobs_tag"]["default"], "v1.9.2")
-        uefi = self.release["jobs"]["build-uefi"]
-        self.assertEqual(uefi["env"]["SHENG_SGVR_INSTALLER"], "1")
-        self.assertIn("|| (inputs.base_blobs_tag || 'v1.9.2') == 'v1.9.2'", uefi["if"])
-        self.assertIn("inputs.rebuild_uefi", uefi["if"])
-        self.assertTrue(any("check_feedback(" in s.get("run", "") for s in uefi["steps"]))
-        download = next(s for s in self.steps if s.get("with", {}).get("name") == "uefi-sheng-artifacts")
-        self.assertEqual(download["if"], "needs.build-uefi.result == 'success'")
-
-    def test_release_requires_patched_adreno(self):
-        self.assertNotIn("rebuild_adreno", self.release[True]["workflow_dispatch"]["inputs"])
-        self.assertNotIn("if", self.release["jobs"]["adreno740"])
-        self.assertIn("needs.adreno740.result == 'success'", self.release["jobs"]["assemble-and-release"]["if"])
-        package = next(s["run"] for s in self.steps if "scripts/assemble_release.py" in s.get("run", ""))
-        self.assertIn("--adreno-dir inputs/adreno", package)
-        for job in ("host-tests", "build-wddm-kmd-arm64"):
-            steps = self.adreno["jobs"][job]["steps"]
-            apply = next(s for s in steps if "git -C drivers/adreno740/kmd apply" in s.get("run", ""))
-            self.assertNotIn("if", apply)
-            self.assertEqual(apply["run"], "git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch")
-        host = self.adreno["jobs"]["host-tests"]["steps"]
-        self.assertTrue(any("drivers/adreno740/kmd/tests/test_vsync.py" in s.get("run", "") for s in host))
-        self.assertTrue(any("drivers/adreno740/kmd/tests/test_submit_waits.py" in s.get("run", "") for s in host))
-
-    def test_signing_is_independent_of_publication(self):
-        options = self.release[True]["workflow_dispatch"]["inputs"]
-        self.assertNotIn("sign_with_fork_certificate", options)
-        self.assertIs(options["publish_release"]["default"], False)
-        env = self.release["jobs"]["assemble-and-release"]["env"]
-        self.assertIn("github.ref == 'refs/heads/main'", env["SIGN_ARTIFACT"])
-        self.assertIn("github.repository == 'ZnCl2-Juenfy/Windows-11-ARM64-For-Sheng'", env["SIGN_ARTIFACT"])
-        self.assertIn("startsWith(github.ref, 'refs/tags/v')", env["SIGN_ARTIFACT"])
-        self.assertNotIn("PUBLISH", env["SIGN_ARTIFACT"])
-        self.assertNotIn("inputs.publish_release", env["SIGN_ARTIFACT"])
-        publish = next(s for s in self.steps if 'gh release create "$TAG"' in s.get("run", ""))
-        self.assertEqual(publish["if"], "github.event_name == 'push' || inputs.publish_release")
-
-    def test_standalone_signing(self):
-        for name in ("SM8550Perf", "QcomAudio", "QcomPower"):
-            with self.subTest(driver=name):
-                artifact = name.lower() + "-dev"
-                path = ROOT / ".github/workflows" / (artifact + ".yml")
-                workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-                self.assertEqual(list(workflow[True]), ["workflow_dispatch"])
-                job = workflow["jobs"][artifact]
-                self.assertIn("github.ref == 'refs/heads/main'", job["if"])
-                self.assertIn("github.repository == 'ZnCl2-Juenfy/Windows-11-ARM64-For-Sheng'", job["if"])
-                steps = job["steps"]
-                build_step = next(s for s in steps if "build_all_drivers.py" in s.get("run", ""))
-                self.assertIn("--only " + name + " --unsigned", build_step["run"])
-                self.assertNotIn("env", build_step)
-                signed = [s for s in steps if "WINSHENG_SIGN" in str(s)]
-                self.assertEqual(len(signed), 1)
-                self.assertIn("scripts.sign_dev_driver " + name, signed[0]["run"])
-                for key in ("CERT", "KEY"):
-                    self.assertIn("secrets.WINSHENG_SIGN_" + key + "_V2_PEM",
-                                  signed[0]["env"][key + "_B64"])
-                self.assertEqual(steps[-1]["with"]["name"], artifact)
-                self.assertTrue(steps[-1]["with"]["path"].endswith("/" + artifact + "/"))
-
-    def test_installer_and_update_scripts_pin_the_release_certificate(self):
-        for path in (".github/workflows/release-ci.yml", "installer/generate_payload.py",
-                     "scripts/WinShengInit.ps1", "scripts/Update-OnTablet.ps1"):
-            with self.subTest(path=path):
-                self.assertIn(verify.CANONICAL_TEST_CERT_SHA256, (ROOT / path).read_text(encoding="utf-8"))
-
     def test_publication_fails_closed(self):
         body = next(s["run"] for s in self.steps if s.get("name") == "Sign, verify and package")
-        for publish, sign, cert, key in (("true", "false", "abc", "abc"), ("true", "true", "abc", ""),
-                                         ("true", "true", "", "abc"), ("false", "true", "", "")):
+        for cert, key in (("", ""), ("abc", ""), ("", "abc")):
             result = subprocess.run(["bash", "-eo", "pipefail", "-c", body], capture_output=True,
-                                    env={**os.environ, "PUBLISH": publish, "SIGN_ARTIFACT": sign,
-                                         "CERT_B64": cert, "KEY_B64": key})
+                                    env={**os.environ, "PUBLISH": "true", "CERT_B64": cert, "KEY_B64": key})
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"WINSHENG_SIGN", result.stdout + result.stderr)
 

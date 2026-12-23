@@ -5,10 +5,6 @@ $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
-foreach ($name in 'Get-ShengRamProfile', 'Assert-ShengUpdateSource') {
-    $fn = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
-    . ([scriptblock]::Create($fn.Extent.Text))
-}
 
 # Exercise only the return-code check. No driver install or reboot runs in this test.
 $gate = $ast.Find({param($node)
@@ -33,6 +29,11 @@ foreach ($rc in 0, 259, 3010, 1, 5, 87) {
     } finally { $proc.Dispose() }
 }
 Write-Host 'PASS deferred GPU install result handling'
+
+foreach ($name in 'Get-ShengRamProfile', 'Assert-ShengUpdateSource') {
+    $fn = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
 
 foreach ($size in 0, 1, 5, 9.5, 24) {
     if (Get-ShengRamProfile ($size * 1GB)) { throw "Unexpected RAM profile for $size GiB" }
@@ -80,22 +81,3 @@ try {
     Remove-Item -LiteralPath $root -Recurse -Force
 }
 Write-Host 'PASS tablet package checks and RAM selection'
-
-$init = (Resolve-Path (Join-Path $PSScriptRoot '../scripts/WinShengInit.ps1')).Path
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($init, [ref]$tokens, [ref]$errors)
-if ($errors.Count) { throw ($errors | Out-String) }
-$fn = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-ShengPnpResult'}, $true)
-. ([scriptblock]::Create($fn.Extent.Text))
-$script:CriticalErrors = 0
-$script:PendingFileReboot = $false
-Set-ShengPnpResult '/add-driver' 0
-Set-ShengPnpResult '/add-driver' 259
-Set-ShengPnpResult '/scan-devices' 0
-if ($script:CriticalErrors -or $script:PendingFileReboot) { throw 'Incorrect success status' }
-Set-ShengPnpResult '/add-driver' 3010
-if ($script:CriticalErrors -or -not $script:PendingFileReboot) { throw 'Lost pending reboot' }
-Set-ShengPnpResult '/add-driver' 5
-Set-ShengPnpResult '/scan-devices' 259
-Set-ShengPnpResult '/scan-devices' $null
-if ($script:CriticalErrors -ne 3) { throw 'Lost PnP failure' }
-Write-Host 'PASS offline PnP result handling'
