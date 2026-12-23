@@ -14,15 +14,6 @@ Windows 11 ARM64 UEFI, ACPI, signed drivers, GPU/video UMDs, and installer for X
   - macOS / Linux: `./installer/install.sh`
   - Windows: `installer\install.bat`
 
-## Automatic bypass charging
-
-Turn on **Auto bypass** below **Flashlight** in Control Center. When plugged in, Control Center requests bypass **as soon as the battery level is below the slider setting**. At or above that setting, it requests normal charging.
-
-- **80% setting**: At 79%, Control Center requests bypass. At 80% or higher, normal charging applies.
-- **100% setting**: Charging can stop even at 60%. **Turn off Auto bypass to keep charging to 100%.**
-
-The driver cancels bypass when the screen is off, the battery level is below 25%, or the battery temperature is below 0°C or at least 42°C. The panel shows the request status and cannot confirm the actual power source.
-
 ## Clone
 
 ```bash
@@ -43,6 +34,15 @@ A finger touch wakes the display during Modern Standby (screen off) and continue
 - [QcomPower](https://github.com/SharkyWoA/QcomPower) `ShengKeys` v2.3.1.0+ listens on that callback and emits the same HID System Wake Up pulse as Hall lid-open; a pending, committed, or physically closed lid (outside tablet mode) vetoes the wake.
 
 Both drivers must be updated together. Contract: `src/WinShengFpcWakeIpc.h`, byte-identical in both repos.
+
+## Automatic bypass charging
+
+Turn on **Auto bypass** below **Flashlight** in Control Center. When plugged in, Control Center requests bypass **as soon as the battery level is below the slider setting**. At or above that setting, it requests normal charging.
+
+- **80% setting**: At 79%, Control Center requests bypass. At 80% or higher, normal charging applies.
+- **100% setting**: Charging can stop even at 60%. **Turn off Auto bypass to keep charging to 100%.**
+
+The driver cancels bypass when the screen is off, the battery level is below 25%, or the battery temperature is below 0°C or at least 42°C. The panel shows the request status and cannot confirm the actual power source.
 
 ## License
 
