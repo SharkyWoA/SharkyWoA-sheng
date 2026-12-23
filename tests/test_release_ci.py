@@ -213,8 +213,7 @@ class Workflows(unittest.TestCase):
         for event in ("push", "pull_request"):
             gpu = self.adreno[True][event]["paths"]
             for path in ("drivers/adreno740/kmd", "drivers/adreno740/umd/opencl",
-                         "scripts/adreno740-fault-recovery.patch", "scripts/adreno740-panel-vsync.patch",
-                         "scripts/adreno740-dwm-acquire.patch", "tests/test_opencl_priority.c",
+                         "scripts/adreno740-shared-memory.patch", "tests/test_opencl_priority.c",
                          "drivers/GptGuard", "tests/test_uefi_flash_host.c", "tools/WinShengPeAudit.c"):
                 self.assertTrue(any(fnmatchcase(path, p) for p in gpu), path)
             for path in ("drivers/QcomAudio", "drivers/QcomCamera", "components.toml",
@@ -255,8 +254,7 @@ class Workflows(unittest.TestCase):
             steps = self.adreno["jobs"][job]["steps"]
             apply = next(s for s in steps if "git -C drivers/adreno740/kmd apply" in s.get("run", ""))
             self.assertNotIn("if", apply)
-            patches = ("shared-memory", "vram-test", "fault-recovery", "panel-vsync", "dwm-acquire")
-            self.assertIn(" ".join(f"../../../scripts/adreno740-{name}.patch" for name in patches), apply["run"])
+            self.assertEqual(apply["run"], "git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch")
         host = self.adreno["jobs"]["host-tests"]["steps"]
         self.assertTrue(any("drivers/adreno740/kmd/tests/test_vsync.py" in s.get("run", "") for s in host))
         self.assertTrue(any("drivers/adreno740/kmd/tests/test_submit_waits.py" in s.get("run", "") for s in host))

@@ -8,14 +8,13 @@ Release CI sets `SHENG_SGVR_INSTALLER=1`. On the Windows Boot Manager path, the 
 
 Before changing firmware, run `python scripts/check_sheng_vram.py --baseline <new-directory>` on a tablet without a reservation. After restarting into Windows with the previous display driver, run `python scripts/check_sheng_vram.py <same-directory>`. Require exit code 0 before installing the experimental KMD. The check compares the boot time, SGVR record, Windows physical ranges and the drop in usable RAM (128 MiB with 16 MiB tolerance). For upgrades from the 1 GiB test, reuse the original baseline from before any SGVR reservation. Windows should regain 896 MiB. Keep baseline files local.
 
-## KMD 2.19.15.0 with driver metadata
+## KMD 2.19.26.0 with driver metadata
 
-Use a clean `f9ee2ff` KMD checkout. Apply the following patches from the project root in order.
+Use a clean `6668e03` KMD checkout. Apply the metadata patch from the project root.
 
 ```sh
 git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-shared-memory.patch
-git -C drivers/adreno740/kmd apply ../../../scripts/adreno740-vram-test.patch
-clang -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_sheng_vram_host.c -o test_sgvr
+clang -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_a740_vram_host.c -o test_sgvr
 ./test_sgvr
 ```
 
