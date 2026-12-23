@@ -80,4 +80,3 @@ def stage_inf(source: Path, destination: Path) -> None:
     if count != 1:
         raise ValueError(f"{source}: expected one [Strings] value for {key}, found {count}")
     destination.write_bytes(data[:strings_start] + updated + data[strings_end:])
-
