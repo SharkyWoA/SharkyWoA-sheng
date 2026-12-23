@@ -3,7 +3,7 @@
 verify_release_package.py - Authoritative release package gatekeeper for SharkyWoA-sheng.
 
 Enforces before any release archive is shipped:
-  1. All 17 required ARM64 driver packages under dist/drivers/ are present, contain
+  1. All 19 required ARM64 driver packages under dist/drivers/ are present, contain
      syntactically valid non-empty .inf files with [Version], CatalogFile*, and
      [SourceDisksFiles*], every declared catalog and source file (including optional
      source subdirectories) exists, and every mandatory primary driver binary is present
@@ -45,7 +45,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-CANONICAL_TEST_CERT_SHA256 = "993b12a0dda81fa6da064d64409584b06b8b68f1af5a3d2a8f2fdc6a3541f497"
+CANONICAL_TEST_CERT_SHA256 = "20e5add347cb79a9c02da875fd1f183ec365316bf69519935f4fc18305deab83"
 
 IMAGE_FILE_MACHINE_I386 = 0x014C
 IMAGE_FILE_MACHINE_AMD64 = 0x8664
@@ -61,6 +61,7 @@ PINNED_PLATFORM_TOOLS_SHA256: dict[str, str] = {
 }
 
 REQUIRED_DRIVER_BINARIES: dict[str, tuple[str, ...]] = {
+    "AndroidUsb": (),
     "Adreno740": (
         "Adreno740.sys",
         "adreno740_d3d11umd.dll",
@@ -89,6 +90,7 @@ REQUIRED_DRIVER_BINARIES: dict[str, tuple[str, ...]] = {
     "QcomAudio": ("QcomAudio.sys",),
     "QcomBt7850": ("QcomBt7850.sys",),
     "QcomCamera": ("QcomCamera.sys",),
+    "QcomCpuPerf": ("QcomCpuPerf.sys",),
     "QcomIris": ("QcomIris.sys", "WinQcomIrisMft.dll", "WinQcomIrisMft_x86.dll"),
     "QcomPower": ("QcomPower.sys",),
     "QcomSensors": ("QcomSensors.sys",),
@@ -1630,7 +1632,7 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
         else:
             seen_dist_ci[low_ci] = rel_ci
 
-    # 3. Verify all 17 required driver packages (INF structure, catalogs, SourceDisksFiles, primary binaries)
+    # 3. Verify all 19 required driver packages (INF structure, catalogs, SourceDisksFiles, primary binaries)
     drivers_dir = dist / "drivers"
     if drivers_dir.is_dir():
         for child in drivers_dir.iterdir():

@@ -1043,6 +1043,8 @@ function Install-ProtectedFile {
     }
 }
 
+# The standalone test builds and the packaged ICD expose the same GPU.
+# Only a direct tablet update may retire the known 1.0.1-1.0.8 test builds.
 function Set-ShengOpenClVendor($Key, [string]$Source, [string]$Destination, [bool]$Updating) {
     $dll = [IO.Path]::GetFileName($Destination)
     $known = foreach ($n in 1..8) { "C:\Program Files\Sheng-OpenCL\1.0.$n-test\$dll" }
@@ -1178,7 +1180,7 @@ if ((Test-Path $gptGuardPs1) -and (Test-Path 'C:\WinSheng\drivers\WinShengGptGua
 
 # 2. Trust ONLY the pinned canonical WinSheng signing certificate and verify ShengKeys catalog before pnputil
 Write-Ckpt 'STEP2_CERT'
-$CanonicalCertSha256 = '993b12a0dda81fa6da064d64409584b06b8b68f1af5a3d2a8f2fdc6a3541f497'
+$CanonicalCertSha256 = '20e5add347cb79a9c02da875fd1f183ec365316bf69519935f4fc18305deab83'
 $trustedThumbs = @{}
 $script:CertTrustFailed = $false
 
@@ -1237,8 +1239,8 @@ if (Test-Path -LiteralPath (Join-Path $keysDir 'ShengKeys.inf')) {
         $keysTp = Add-CanonicalWinShengCertificate $keysCert
         if (-not (Test-Path -LiteralPath $keysCat)) { throw "Missing ShengKeys.cat" }
         $catSig = Get-AuthenticodeSignature -LiteralPath $keysCat -ErrorAction Stop
-        if (-not $catSig.SignerCertificate -or $catSig.SignerCertificate.Thumbprint -ne $keysTp) {
-            throw "ShengKeys.cat signer does not match canonical certificate ($keysTp)"
+        if ($catSig.Status -ne 'Valid' -or -not $catSig.SignerCertificate -or $catSig.SignerCertificate.Thumbprint -ne $keysTp) {
+            throw "ShengKeys.cat signature invalid or signer does not match canonical certificate ($keysTp)"
         }
     } catch {
         $script:CriticalErrors++
@@ -1340,7 +1342,6 @@ if (Test-Path 'C:\WinSheng\umd_x86') {
 Remove-Item 'C:\Users\Public\umd.log.enable' -Force -ErrorAction SilentlyContinue
 Remove-Item 'C:\ProgramData\topaz\umd.log.enable' -Force -ErrorAction SilentlyContinue
 
-# 4. Only run pnputil /add-driver /install if any present PnP device actually has a problem (WinPE already injected all 13 drivers)
 function Set-ShengPnpResult([string]$Operation, $Code) {
     if ($Code -eq 3010) {
         $script:PendingFileReboot = $true
@@ -1349,25 +1350,36 @@ function Set-ShengPnpResult([string]$Operation, $Code) {
         Write-Warning "[ERROR] pnputil $Operation failed (rc=$Code)"
     }
 }
+
+# Only repair present devices with a PnP problem. Keep failures in the final result.
 Write-Ckpt "STEP5_PNPCHECK"
-$probDevs = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
-    ($_.Status -eq 'Error') -or ($null -ne $_.Problem -and ([string]$_.Problem -ne 'CM_PROB_NONE') -and ([string]$_.Problem -ne '0'))
-})
-if ($script:CertTrustFailed) {
-    Write-Ckpt "STEP5B_PNPUTIL_BLOCKED_CERT"
-    Write-Warning "[ERROR][DRV] Skipping pnputil driver install because canonical certificate verification failed."
-} elseif (($probDevs.Count -gt 0) -and (Test-Path 'C:\WinSheng\drivers')) {
-    Write-Ckpt "STEP5B_PNPUTIL_RUN prob=$($probDevs.Count)"
-    Write-Host "[DRV] Found $($probDevs.Count) problem device(s); running pnputil /add-driver C:\WinSheng\drivers\*.inf /subdirs /install..."
-    pnputil /add-driver "C:\WinSheng\drivers\*.inf" /subdirs /install
-    Set-ShengPnpResult '/add-driver' $LASTEXITCODE
-    Write-Host "[DRV] pnputil exit code = $LASTEXITCODE"
-    pnputil /scan-devices | Out-Null
-    Set-ShengPnpResult '/scan-devices' $LASTEXITCODE
-    Start-Sleep -Seconds 5
-} else {
-    Write-Ckpt "STEP5B_PNPUTIL_SKIP prob=0"
-    Write-Host "[DRV] All PnP devices already healthy (0 problem devices); skipped redundant pnputil reinstall."
+try {
+    $probDevs = @(Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object {
+        ($_.Status -eq 'Error') -or ($null -ne $_.Problem -and ([string]$_.Problem -ne 'CM_PROB_NONE') -and ([string]$_.Problem -ne '0'))
+    })
+    if ($script:CertTrustFailed) {
+        Write-Ckpt "STEP5B_PNPUTIL_BLOCKED_CERT"
+        Write-Warning "[ERROR][DRV] Skipping pnputil driver install because canonical certificate verification failed."
+    } elseif ($CallerHoldsUpdateMutex) {
+        # Update-OnTablet already handled the other drivers. A wildcard install
+        # here would rebind Adreno before the updater finishes staging UEFI.
+        Write-Ckpt "STEP5B_PNPUTIL_SKIP updater=1 prob=$($probDevs.Count)"
+    } elseif ($probDevs.Count -gt 0) {
+        if (-not (Test-Path -LiteralPath 'C:\WinSheng\drivers' -PathType Container)) { throw 'Missing staged drivers' }
+        Write-Ckpt "STEP5B_PNPUTIL_RUN prob=$($probDevs.Count)"
+        Write-Host "[DRV] Found $($probDevs.Count) problem device(s). Installing staged drivers..."
+        pnputil /add-driver "C:\WinSheng\drivers\*.inf" /subdirs /install
+        Set-ShengPnpResult '/add-driver' $LASTEXITCODE
+        pnputil /scan-devices | Out-Null
+        Set-ShengPnpResult '/scan-devices' $LASTEXITCODE
+        Start-Sleep -Seconds 5
+    } else {
+        Write-Ckpt "STEP5B_PNPUTIL_SKIP prob=0"
+        Write-Host "[DRV] No PnP problems found. Skipping driver reinstall."
+    }
+} catch {
+    $script:CriticalErrors++
+    Write-Warning "[ERROR] PnP check or driver installation failed: $($_.Exception.Message)"
 }
 
 # 4b. Hard-disable WCN7850 PCIe ASPM, D3Cold, Directed Power Transition, NDIS Idle Power Down,
@@ -2046,7 +2058,9 @@ try {
         # If an older manual install left M80pKeys pointing at System32\drivers\M80pKeys.sys, re-install the INF
         # so PnP migrates the service cleanly to DriverStore (%13%).
         $m80pInf = 'C:\WinSheng\drivers\M80pKeys\M80pKeys.inf'
-        if (Test-Path -LiteralPath $m80pInf) {
+        if ($script:CertTrustFailed) {
+            Write-Warning "[ERROR][PEN] Skipping M80pKeys installation because certificate verification failed."
+        } elseif (Test-Path -LiteralPath $m80pInf) {
             $m80pRc = 0
             $m80pOut = & pnputil /add-driver $m80pInf /install 2>&1
             $m80pRc = $LASTEXITCODE
@@ -2263,6 +2277,7 @@ Write-Ckpt "STEP5G_FPC"
 try {
     $fpcDir = 'C:\WinSheng\drivers\FpcFingerprint'
     $fpcInf = Join-Path $fpcDir 'WinShengFpc.inf'
+    if ($script:CertTrustFailed) { throw 'Skipping fingerprint driver installation because certificate verification failed.' }
     if (Test-Path -LiteralPath $fpcInf) {
         $fpcLog = Join-Path $LogDir 'winsheng_fpc.txt'
         $fpcErrors = 0
@@ -2279,6 +2294,7 @@ try {
                 Write-Warning "[ERROR][FPC] $($_.Exception.Message)"
             }
         }
+        if ($fpcErrors -gt 0) { throw 'Fingerprint signing certificate verification failed.' }
         # Parse staged package DriverVer (e.g. 12/12/2026,1.0.49.0 -> [version]'1.0.49.0')
         $pkgFpcVer = $null
         try {

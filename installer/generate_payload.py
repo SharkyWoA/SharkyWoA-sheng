@@ -1626,7 +1626,7 @@ def main() -> int:
         print(f"[OK] Generated {unattend_path} (user='{args.username}', password={'<empty>' if not args.password else '***'})")
 
     # 2. Discover & verify canonical test-signing cert for offline ROOT + TrustedPublisher trust injection
-    canonical_cert_sha256 = "993b12a0dda81fa6da064d64409584b06b8b68f1af5a3d2a8f2fdc6a3541f497"
+    canonical_cert_sha256 = "20e5add347cb79a9c02da875fd1f183ec365316bf69519935f4fc18305deab83"
     cert_sha1, cert_blob_hex = "", ""
     dist_root = repo_root / "dist"
     cert_candidates = (
@@ -1711,7 +1711,7 @@ def main() -> int:
         elif sub in required_subs and not args.allow_partial_dist:
             raise FileNotFoundError(
                 f"Required release payload directory missing: {src_sub}. "
-                "Please extract the full SharkyWoA-sheng release ZIP before running."
+                "Please extract the full Xiaomi Pad 6S Pro release ZIP before running."
             )
     src_gptfix = repo_root / "dist" / "tools" / "WinShengGptFix.exe"
     if not args.allow_partial_dist:

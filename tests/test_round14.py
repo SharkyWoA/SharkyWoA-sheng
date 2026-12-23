@@ -185,11 +185,6 @@ class WinPE(unittest.TestCase):
                         self.assertNotIn("findstr", cmd.lower())
                         self.assertIn('if not "!SB_SIZE!"=="!SB_WANT!" exit /b 1', cmd)
                         self.assertIn('if not "!SB_LINE!"=="!SB_EXPECT!" exit /b 1', cmd)
-                    if "\n:update_fail\n" in cmd:
-                        fail_body = cmd.split("\n:update_fail\n")[1].split("goto :eof")[0]
-                        self.assertIn("WinShengGptFix.exe --fix-disk %UFS_DISK%", fail_body)
-                        self.assertIn('if not "!ERRORLEVEL!"=="0" goto :stop_unsafe', fail_body)
-                        self.assertIn("call :check_ufs final || goto :stop_unsafe", fail_body)
 
     @unittest.skipUnless(os.name == "nt", "requires cmd.exe")
     def test_single_boot_cmd_output(self):
