@@ -1,49 +1,44 @@
-# SharkyWoA-sheng
+# Windows 11 ARM64 for Xiaomi Pad 6S Pro 12.4 (sheng, SM8550).
 
-English | [中文](README.zh-CN.md)
+[English](README.en.md) | 中文
 
 > [!CAUTION]
 > **分发声明：请勿将本项目及其发布文件发布或转载至酷安，严禁使用任何中国的网盘进行分发。**
 
-Windows 11 ARM64 UEFI, ACPI, signed drivers, GPU/video UMDs, and installer for Xiaomi Pad 6S Pro 12.4 (`sheng`, Qualcomm SM8550).
+小米平板 6S Pro 12.4（`sheng`，高通 SM8550）的 Windows 11 ARM64 UEFI、ACPI、签名驱动、GPU/视频用户态驱动与安装工具。
 
-## Quick Start
+## 快速开始
 
-- **Update on tablet**: extract the release archive and run `Update-OnTablet.bat` as Administrator.
-- **Fresh install / restore Android** (Dual-Boot, Single-Boot, or Restore Android):
-  - macOS / Linux: `./installer/install.sh`
-  - Windows: `installer\install.bat`
+- **平板内更新**：解压 Release 压缩包，以管理员身份运行 `Update-OnTablet.bat`。
+- **全新安装 / 恢复安卓单系统**（双系统、单系统、恢复安卓）：
+  - macOS / Linux：`./installer/install.sh`
+  - Windows：`installer\install.bat`
 
-## Clone
+## 克隆仓库
 
 ```bash
-git clone --recurse-submodules https://github.com/SharkyWoA/SharkyWoA-sheng.git
+git clone --recurse-submodules https://github.com/ZnCl2-Juenfy/SharkyWoA-sheng.git
 ```
 
-## Components
+## 组件仓库
 
-- **UEFI & Kit**: [UEFI-sheng](https://github.com/SharkyWoA/UEFI-sheng), [SM8550Kit](https://github.com/SharkyWoA/SM8550Kit)
-- **GPU & Display**: [Adreno740-KMD](https://github.com/SharkyWoA/Adreno740-KMD), [Adreno740-UMD-Mesa](https://github.com/SharkyWoA/Adreno740-UMD-Mesa), [Adreno740-D3D11-DXVK](https://github.com/SharkyWoA/Adreno740-D3D11-DXVK), [Adreno740-D3D12-VKD3D](https://github.com/SharkyWoA/Adreno740-D3D12-VKD3D)
-- **Drivers**: [QcomAudio](https://github.com/SharkyWoA/QcomAudio), [QcomIris](https://github.com/SharkyWoA/QcomIris), [QcomCamera](https://github.com/SharkyWoA/QcomCamera), [QcomPower](https://github.com/SharkyWoA/QcomPower), [QcomSensors](https://github.com/SharkyWoA/QcomSensors), [QcomUsb](https://github.com/SharkyWoA/QcomUsb), [QcomWcn7850](https://github.com/SharkyWoA/QcomWcn7850), [SM8550Perf](https://github.com/SharkyWoA/SM8550Perf), [NovatekTouch](https://github.com/SharkyWoA/NovatekTouch), [NanosicKeyboard](https://github.com/SharkyWoA/NanosicKeyboard), [FpcFingerprint](https://github.com/SharkyWoA/FpcFingerprint), [GptGuard](https://github.com/SharkyWoA/GptGuard)
+- **UEFI 与基础工具**：[UEFI-sheng](https://github.com/ZnCl2-Juenfy/UEFI-sheng)、[SM8550Kit](https://github.com/SharkyWoA/SM8550Kit)
+- **GPU 与显示**：[Adreno740-KMD](https://github.com/SharkyWoA/Adreno740-KMD)、[Adreno740-UMD-Mesa](https://github.com/SharkyWoA/Adreno740-UMD-Mesa)、[Adreno740-D3D11-DXVK](https://github.com/SharkyWoA/Adreno740-D3D11-DXVK)、[Adreno740-D3D12-VKD3D](https://github.com/SharkyWoA/Adreno740-D3D12-VKD3D)、[Adreno740-OpenCL](https://github.com/ZnCl2-Juenfy/Adreno740-OpenCL)
+- **驱动**：[QcomAudio](https://github.com/SharkyWoA/QcomAudio)、[QcomIris](https://github.com/SharkyWoA/QcomIris)、[QcomCamera](https://github.com/ZnCl2-Juenfy/QcomCamera)、[QcomPower](https://github.com/ZnCl2-Juenfy/QcomPower)、[QcomSensors](https://github.com/SharkyWoA/QcomSensors)、[QcomUsb](https://github.com/SharkyWoA/QcomUsb)、[QcomWcn7850](https://github.com/SharkyWoA/QcomWcn7850)、[SM8550Perf](https://github.com/SharkyWoA/SM8550Perf)、[NovatekTouch](https://github.com/ZnCl2-Juenfy/NovatekTouch)、[NanosicKeyboard](https://github.com/SharkyWoA/NanosicKeyboard)、[FpcFingerprint](https://github.com/SharkyWoA/FpcFingerprint)、[GptGuard](https://github.com/SharkyWoA/GptGuard)
 
-## Fingerprint Wake-on-Touch
+## 指纹触摸唤醒
 
-A finger touch wakes the display during Modern Standby (screen off) and continues into a Windows Hello unlock:
+请同时更新 `WinShengFpc` 1.0.50.6 和 `ShengKeys` 2.3.1.5。现代待机息屏时，轻触并保持手指可点亮屏幕，Windows Hello 随后验证同一次触摸。非平板模式下合盖会阻止唤醒。若息屏时指纹中断已处于高电平，驱动会在供电和传感器状态允许时，最多重新启用两次触摸检测。
 
-- [FpcFingerprint](https://github.com/SharkyWoA/FpcFingerprint) `WinShengFpc` v1.0.50.1+ runs a low-power S0ix monitor (10 Hz GPIO poll, 20 ms debounce, high-level latch, no QTEE SMCs) and notifies `\Callback\ShengFpcWake`.
-- [QcomPower](https://github.com/SharkyWoA/QcomPower) `ShengKeys` v2.3.1.0+ listens on that callback and emits the same HID System Wake Up pulse as Hall lid-open; a pending, committed, or physically closed lid (outside tablet mode) vetoes the wake.
+## 自动直供电
 
-Both drivers must be updated together. Contract: `src/WinShengFpcWakeIpc.h`, byte-identical in both repos.
+在控制中心的「手电筒」下方打开「自动直供电」，用 20%–100% 滑条设置触发点。接入电源后，**电量达到或超过设定值时，控制中心就会请求直供电**。电量低于设定值时，控制中心请求恢复正常充电。
 
-## Automatic bypass charging
+- **设为 80%** 时，电量到 80% 才请求直供电。低于 80% 时，系统按正常充电策略运行。
+- **设为 100%** 时，系统会正常充到 100%，达到 100% 后才请求直供电。
 
-Turn on **Auto bypass** below **Flashlight** in Control Center and set a battery threshold from 20% to 100%. When plugged in, the current logic is **request bypass while the battery level is below the threshold, then request normal charging at or above it**. This does not mean bypass starts only after charging up to the threshold. Control Center sends the request through the battery driver. Actual charging behavior still depends on firmware and power-management policy.
+息屏、电量低于 25%、电池温度低于 0°C 或达到 42°C 时，驱动会取消直供电请求。面板显示的是请求状态，不能据此确认实际供电方式。
 
-- **80% setting**: At 79%, Control Center requests bypass. At 80% or higher, normal charging applies.
-- **100% setting**: Charging can stop even at 60%. **Turn off Auto bypass to keep charging to 100%.**
+## 许可证
 
-The driver cancels bypass when the screen is off, the battery level is below 25%, or the battery temperature is below 0°C or at least 42°C. The panel shows the request status and cannot confirm the actual power source.
-
-## License
-
-Licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)**. See [LICENSE](LICENSE).
+本项目采用 **GNU Affero General Public License v3.0 或更高版本（`AGPL-3.0-or-later`）** 开源，详见 [LICENSE](LICENSE)。
