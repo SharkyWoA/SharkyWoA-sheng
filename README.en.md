@@ -1,4 +1,4 @@
-# SharkyWoA-sheng
+# Windows 11 ARM64 for Xiaomi Pad 6S Pro 12.4 (sheng, SM8550).
 
 English | [中文](README.md)
 
