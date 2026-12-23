@@ -18,7 +18,7 @@
 	url = https://github.com/SharkyWoA/SM8550Perf.git
 [submodule "drivers/QcomAudio"]
 	path = drivers/QcomAudio
-	url = https://github.com/SharkyWoA/QcomAudio.git
+	url = https://github.com/ZnCl2-Juenfy/QcomAudio.git
 [submodule "drivers/QcomPower"]
 	path = drivers/QcomPower
 	url = https://github.com/ZnCl2-Juenfy/QcomPower.git
