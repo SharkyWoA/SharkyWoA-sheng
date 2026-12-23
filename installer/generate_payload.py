@@ -822,38 +822,6 @@ exit /b 0
             f'reg add "HKLM\\OFF_SOFT\\Microsoft\\SystemCertificates\\TrustedPublisher\\Certificates\\{cert_sha1}" /v Blob /t REG_BINARY /d {cert_blob_hex} /f >> "%LOG%" 2>&1\n'
             f'if not "!ERRORLEVEL!"=="0" goto :upd_soft_fail\n'
         )
-    if flash_uefi == "dualboot":
-        install_uefi_cmd = (
-            'set "UEFI_FLASH="\n'
-            'if exist X:\\Windows\\System32\\WinShengUefiFlash.exe set "UEFI_FLASH=X:\\Windows\\System32\\WinShengUefiFlash.exe"\n'
-            'if not defined UEFI_FLASH if exist "%SRC%\\WinSheng\\tools\\WinShengUefiFlash.exe" set "UEFI_FLASH=%SRC%\\WinSheng\\tools\\WinShengUefiFlash.exe"\n'
-            'if not defined UEFI_FLASH (\n'
-            '    echo [ERROR] WinShengUefiFlash.exe not found in WinPE or staging! >> "%LOG%"\n'
-            '    goto :uefi_fail\n'
-            ')\n'
-            'if not exist "%SRC%\\WinSheng\\BootShim.Dualboot.bin" (\n'
-            '    echo [ERROR] Mandatory BootShim.Dualboot.bin missing for --flash-uefi dualboot! >> "%LOG%"\n'
-            '    goto :uefi_fail\n'
-            ')\n'
-            'if not exist "%SRC%\\WinSheng\\UEFI-update.fd" (\n'
-            '    echo [ERROR] Mandatory UEFI-update.fd missing for --flash-uefi dualboot! >> "%LOG%"\n'
-            '    goto :uefi_fail\n'
-            ')\n'
-            'echo [5b/6] Installing Single-Slot Multi-OS Sharky Boot Menu in-place ^(preserving stock HyperOS kernel^)...\n'
-            'if exist "%SRC%\\WinSheng\\UEFI-update.img" (\n'
-            '    "!UEFI_FLASH!" --dualboot "%SRC%\\WinSheng\\BootShim.Dualboot.bin" "%SRC%\\WinSheng\\UEFI-update.fd" --uefi-bridge "%SRC%\\WinSheng\\UEFI-update.img" >> "%LOG%" 2>&1\n'
-            ') else (\n'
-            '    "!UEFI_FLASH!" --dualboot "%SRC%\\WinSheng\\BootShim.Dualboot.bin" "%SRC%\\WinSheng\\UEFI-update.fd" >> "%LOG%" 2>&1\n'
-            ')\n'
-            'set "UF_RC=!ERRORLEVEL!"\n'
-            'if not "!UF_RC!"=="0" (\n'
-            '    echo [ERROR] WinShengUefiFlash --dualboot failed with rc=!UF_RC! >> "%LOG%"\n'
-            '    goto :uefi_fail\n'
-            ')\n'
-        )
-    else:
-        install_uefi_cmd = 'echo [5b/6] In-place UEFI slot flashing disabled by requested flash_uefi mode.\n'
-
     script = f"""@echo off
 setlocal EnableExtensions EnableDelayedExpansion
 title WinSheng Unattended Driver + UEFI Updater [{mode_label} - Data Preserved]
@@ -1206,6 +1174,8 @@ if defined WIN_DRV (
     if defined LOG if exist "%LOG%" copy /Y "%LOG%" "%WIN_DRV%\\WinSheng\\logs\\pe_update_drivers.log" >nul 2>&1
 )
 X:\\Windows\\System32\\WinShengGptFix.exe --fix-disk %UFS_DISK% >> "%LOG%" 2>&1
+if not "!ERRORLEVEL!"=="0" goto :stop_unsafe
+call :check_ufs final || goto :stop_unsafe
 ping -n 15 127.0.0.1 >nul
 wpeutil reboot
 goto :eof{single_layout_helper_cmd}
@@ -1465,10 +1435,11 @@ def extract_and_split_iso(
     finally:
         if mounted:
             if sys.platform == "darwin":
-                subprocess.run(["hdiutil", "detach", str(mount_dir)], check=False)
+                subprocess.run(["hdiutil", "detach", str(mount_dir)], check=True)
             else:
-                subprocess.run(["umount", str(mount_dir)], check=False)
-        shutil.rmtree(temp_mount_dir, ignore_errors=True)
+                subprocess.run(["umount", str(mount_dir)], check=True)
+        # Never descend into an ISO mount if the OS could not detach it.
+        temp_mount_dir.rmdir()
 
 
 FAT32_MIN_CLUSTERS = 65525  # Microsoft FAT32 spec & EDK2 EnhancedFatDxe hard lower bound
@@ -1662,6 +1633,8 @@ def main() -> int:
         [p for p in sorted(dist_root.rglob("*")) if p.is_file() and p.name.lower() == "winsheng_test.cer"]
         if dist_root.is_dir() else []
     )
+    if not cert_candidates and not args.allow_partial_dist:
+        raise FileNotFoundError("Missing winsheng_test.cer in dist. Extract the complete signed release package.")
     if cert_candidates:
         cert_hashes = {hashlib.sha256(p.read_bytes()).hexdigest() for p in cert_candidates}
         if len(cert_hashes) > 1:
@@ -1727,7 +1700,7 @@ def main() -> int:
         raise FileNotFoundError(f"Required script missing: {wcn_pm_ps1}")
     shutil.copy2(wcn_pm_ps1, ws_dir / "FixWcn7850PciePm.ps1")
     gpt_guard_ps1 = repo_root / "scripts" / "Configure-GptGuard.ps1"
-    if gpt_guard_ps1.is_file():
+    if gpt_guard_ps1.is_file() or not args.allow_partial_dist:
         shutil.copy2(gpt_guard_ps1, ws_dir / "Configure-GptGuard.ps1")
     required_subs = ("drivers", "firmware", "umd", "umd_x86", "tools")
     for sub in ("drivers", "firmware", "umd", "umd_x86", "tools", "compat"):
