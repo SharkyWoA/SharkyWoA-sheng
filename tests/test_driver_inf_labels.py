@@ -8,6 +8,17 @@ from scripts.driver_inf_labels import DEVICE_KEYS, DEVICE_LABELS, stage_inf
 
 
 class DriverInfLabels(unittest.TestCase):
+    def test_adreno_workflow_stages_real_inf(self):
+        root = Path(__file__).resolve().parents[1]
+        flow = (root / '.github/workflows/adreno740-ci.yml').read_text(encoding='utf-8')
+        self.assertIn('from scripts.driver_inf_labels import stage_inf', flow)
+        self.assertNotIn('driver_identity', flow)
+        src = root / 'drivers/adreno740/kmd/Adreno740.inf'
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / src.name
+            stage_inf(src, dst)
+            self.assertIn(DEVICE_LABELS['Adreno740'].encode(), dst.read_bytes())
+
     def test_all_mapped_driver_keys(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

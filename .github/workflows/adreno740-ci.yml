@@ -7,7 +7,7 @@ on:
       - 'drivers/adreno740/**'
       - '.gitmodules'
       - 'scripts/adreno740-*.patch'
-      - 'scripts/driver_identity.py'
+      - 'scripts/driver_inf_labels.py'
       - 'scripts/driver_inf_labels.py'
       - 'tests/replay_adreno_fault.py'
       - 'drivers/GptGuard'
@@ -21,7 +21,7 @@ on:
       - 'drivers/adreno740/**'
       - '.gitmodules'
       - 'scripts/adreno740-*.patch'
-      - 'scripts/driver_identity.py'
+      - 'scripts/driver_inf_labels.py'
       - 'scripts/driver_inf_labels.py'
       - 'tests/replay_adreno_fault.py'
       - 'drivers/GptGuard'
@@ -226,7 +226,7 @@ jobs:
             /link "/LIBPATH:$umLib\um\arm64" "/LIBPATH:$umLib\ucrt\arm64" "/LIBPATH:$msvcLib"
           if ($LASTEXITCODE -ne 0) { throw "cl fd740_d3d12umd.dll failed" }
 
-          python -c "from pathlib import Path; from scripts.driver_identity import stage_inf; stage_inf(Path('drivers/adreno740/kmd/Adreno740.inf'), Path(r'$outDir/Adreno740.inf'))"
+          python -c "from pathlib import Path; from scripts.driver_inf_labels import stage_inf; stage_inf(Path('drivers/adreno740/kmd/Adreno740.inf'), Path(r'$outDir/Adreno740.inf'))"
           if ($LASTEXITCODE) { throw 'Cannot stage Adreno INF' }
           Get-ChildItem $outDir | Select-Object Name, Length
 
