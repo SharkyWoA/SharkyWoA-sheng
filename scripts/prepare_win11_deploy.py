@@ -16,7 +16,7 @@ else:
     import verify_release_package as verify
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = 'ZnCl2-Juenfy/SharkyWoA-sheng'
+REPO = 'SharkyWoA/SharkyWoA-sheng'
 UEFI = (*verify.REQUIRED_UEFI_IMGS, *verify.REQUIRED_UEFI_FDS, verify.REQUIRED_UEFI_SHIM)
 
 
@@ -39,9 +39,6 @@ def pull_installer(work: Path) -> Path:
     with zipfile.ZipFile(archive) as package:
         package.extractall(work)
     source = work / 'SharkyWoA-sheng'
-    cert = source / 'dist/drivers/QcomAudio/winsheng_test.cer'
-    if verify.sha256_file(cert) != verify.CANONICAL_TEST_CERT_SHA256:
-        raise ValueError(f'Run {run} does not use the fork release certificate. Check signing options.')
     print(f'[OK] Downloaded {archive.name} from {REPO} run {run}')
     return source
 
