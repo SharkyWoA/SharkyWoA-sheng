@@ -14,15 +14,6 @@ Windows 11 ARM64 UEFI, ACPI, signed drivers, GPU/video UMDs, and installer for X
   - macOS / Linux: `./installer/install.sh`
   - Windows: `installer\install.bat`
 
-## Automatic bypass charging
-
-Turn on **Auto bypass** below **Flashlight** in Control Center. When plugged in, Control Center requests bypass **as soon as the battery level is below the slider setting**. At or above that setting, it requests normal charging.
-
-- **80% setting**: At 79%, Control Center requests bypass. At 80% or higher, normal charging applies.
-- **100% setting**: Charging can stop even at 60%. **Turn off Auto bypass to keep charging to 100%.**
-
-The driver cancels bypass when the screen is off, the battery level is below 25%, or the battery temperature is below 0°C or at least 42°C. The panel shows the request status and cannot confirm the actual power source.
-
 ## Clone
 
 ```bash
@@ -38,6 +29,15 @@ git clone --recurse-submodules https://github.com/ZnCl2-Juenfy/SharkyWoA-sheng.g
 ## Fingerprint wake on touch
 
 Update `WinShengFpc` 1.0.50.6 and `ShengKeys` 2.3.1.5 together. During Modern Standby, touch and hold the sensor to wake the display and let Windows Hello verify the same touch. A closed lid blocks wake outside tablet mode. If the fingerprint interrupt is already high at screen-off, the driver can rearm touch detection up to twice while power and sensor state permit.
+
+## Automatic bypass charging
+
+Turn on **Auto bypass** below **Flashlight** in Control Center. When plugged in, Control Center requests bypass **as soon as the battery level is below the slider setting**. At or above that setting, it requests normal charging.
+
+- **80% setting**: At 79%, Control Center requests bypass. At 80% or higher, normal charging applies.
+- **100% setting**: Charging can stop even at 60%. **Turn off Auto bypass to keep charging to 100%.**
+
+The driver cancels bypass when the screen is off, the battery level is below 25%, or the battery temperature is below 0°C or at least 42°C. The panel shows the request status and cannot confirm the actual power source.
 
 ## License
 
