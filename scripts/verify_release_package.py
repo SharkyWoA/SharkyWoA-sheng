@@ -172,6 +172,7 @@ REQUIRED_ROOT_FILES = (
     "scripts/Configure-GptGuard.ps1",
     "installer/install.sh",
     "installer/install.bat",
+    "installer/install.zh-CN.cmd",
     "installer/ensure_fastboot.py",
     "installer/restore_android.py",
     "installer/generate_payload.py",

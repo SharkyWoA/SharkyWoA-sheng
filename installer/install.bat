@@ -3,7 +3,6 @@ setlocal EnableExtensions DisableDelayedExpansion
 set "ERRORLEVEL="
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
-title WinSheng One-Click Windows 11 26H2 ARM64 Installer (Xiaomi Pad 6S Pro)
 
 set "BAT_SELF=%~f0"
 set "BAT_ORIG_CWD=%CD%"
@@ -47,6 +46,8 @@ set "CONFIRM_LEGACY_SLOT=0"
 set "FASTBOOT_EXE="
 set "WS_ELEVATED=0"
 set "WS_ELEV_EXTRA="
+set "WS_UI_LANGUAGE="
+set "WS_UI_CODE_PAGE="
 
 :parse_args
 if "%~1"=="" if "%1"=="" goto :args_done
@@ -240,6 +241,17 @@ if /i "%~1"=="--dry-run" (
     shift
     goto :parse_args
 )
+if /i "%~1"=="--language" (
+    if /i "%~2"=="en" set "WS_UI_LANGUAGE=en"
+    if /i "%~2"=="zh-CN" set "WS_UI_LANGUAGE=zh-CN"
+    if /i not "%~2"=="en" if /i not "%~2"=="zh-CN" (
+        echo [ERROR] --language expects en or zh-CN.
+        goto :usage_err
+    )
+    shift
+    shift
+    goto :parse_args
+)
 if /i "%~1"=="--ws-elevated" (
     set "WS_ELEVATED=1"
     shift
@@ -256,6 +268,7 @@ goto :usage_err
 
 :usage
 echo Usage: install.bat [options]
+echo   --language en^|zh-CN      Installer language ^(default: prompt interactively, English in non-interactive mode^)
 echo   --release-dir ^<dir^>       Path to extracted Xiaomi Pad 6S Pro folder
 echo   --action install^|update-drivers^|restore-android
 echo                             Action: fresh install, update all drivers + UEFI, or restore stock single-boot Android
@@ -287,9 +300,17 @@ call :maybe_pause
 exit /b 1
 
 :args_done
+call :prepare_ui
+call :run_installer
+set "WS_INSTALL_RC=%ERRORLEVEL%"
+call :restore_ui_code_page
+exit /b %WS_INSTALL_RC%
+
+:run_installer
+title %WS_UI_WINDOW_TITLE%
 echo ========================================================================
-echo   WinSheng One-Click Windows 11 26H2 ARM64 Installer ^(Xiaomi Pad 6S Pro^)
-echo   Windows Host Edition ^(Synced with install.sh^)
+echo %WS_UI_BANNER%
+echo %WS_UI_HOST_EDITION%
 echo ========================================================================
 echo.
 
@@ -314,8 +335,8 @@ set "PYTHON_EXE="
 set "PYTHON_ARG="
 call :find_python
 if not defined PYTHON_EXE (
-    echo [ERROR] Python 3.9+ is required to generate WinSheng payload and GPT images.
-    echo         Install Python 3 from https://www.python.org/downloads/ and re-run.
+    echo %WS_UI_PYTHON_REQUIRED%
+    echo %WS_UI_PYTHON_DOWNLOAD%
     call :maybe_pause
     exit /b 1
 )
@@ -325,12 +346,12 @@ REM --- 1b. Select & validate operation FIRST (so release discovery matches acti
 if "%NON_INTERACTIVE%"=="0" (
     if not defined ACTION (
         echo.
-        echo Select operation:
-        echo   1^) Fresh Install            ^(Install Windows 11 26H2 ARM64 + all signed SM8550 drivers ^& UMDs^)
-        echo   2^) Update All Drivers + UEFI ^(Keep existing Windows 11 ^& personal data, update drivers/UMDs/firmware + in-place UEFI^)
-        echo   3^) Restore Stock Android    ^(Remove Dual-Boot Windows partitions ^& restore full-disk Android userdata; no ISO/UAC needed^)
+        echo %WS_UI_ACTION_MENU%
+        echo %WS_UI_ACTION_INSTALL%
+        echo %WS_UI_ACTION_UPDATE%
+        echo %WS_UI_ACTION_RESTORE%
         set "ACTION_CHOICE="
-        set /p "ACTION_CHOICE=Enter choice [1/2/3] (default 1): "
+        set /p "ACTION_CHOICE=%WS_UI_CHOICE_123%"
         call :resolve_action_choice
         if errorlevel 1 (
             call :maybe_pause
@@ -398,14 +419,14 @@ if "%USE_WIMLIB%"=="1" (
     call :check_is_admin
     if errorlevel 1 (
         if "%WS_ELEVATED%"=="1" (
-            echo [ERROR] Administrator privileges are still unavailable after UAC elevation.
+            echo %WS_UI_UAC_REQUIRED%
             echo         Right-click install.bat and choose "Run as administrator",
             echo         or place 7-Zip + wimlib-imagex.exe under tools\wimlib\ for non-admin operation.
             call :maybe_pause
             exit /b 1
         )
         if "%ACTION_FROM_CLI%"=="0" set "WS_ELEV_EXTRA=--action %ACTION%"
-        echo [INFO] Requesting Administrator privileges ^(UAC^) for Windows Mount-DiskImage / DISM...
+        echo %WS_UI_UAC_REQUEST%
         call :elevate_uac
         if errorlevel 1 (
             call :maybe_pause
@@ -439,11 +460,11 @@ if "%NON_INTERACTIVE%"=="0" (
         for %%I in ("%SCRIPT_DIR%*.iso") do (
             echo [TIP] Found local ISO next to script: "%%~fI"
         )
-        echo Select Windows 11 ARM64 ISO source:
-        echo   1^) Auto-download official en-US Windows 11 ARM64 ISO from Microsoft CDN ^(~6.80 GiB, resumable^)
-        echo   2^) Use an existing local ISO file
+        echo %WS_UI_ISO_SOURCE%
+        echo %WS_UI_ISO_DOWNLOAD%
+        echo %WS_UI_ISO_LOCAL%
         set "ISO_SRC_CHOICE="
-        set /p "ISO_SRC_CHOICE=Enter choice [1/2] (default 1): "
+        set /p "ISO_SRC_CHOICE=%WS_UI_CHOICE_12%"
         call :resolve_iso_src_choice
         if errorlevel 1 (
             call :maybe_pause
@@ -455,12 +476,12 @@ if "%NON_INTERACTIVE%"=="0" (
 if "%NON_INTERACTIVE%"=="0" (
     if not defined RAM_GB if not defined UEFI_IMG_OVERRIDE (
         echo.
-        echo Select tablet RAM variant ^(UEFI Memory Map^):
-        echo   1^) 8GB RAM  ^(UEFI-sheng.img^)
-        echo   2^) 12GB RAM ^(UEFI-sheng-12gb.img^)
-        echo   3^) 16GB RAM ^(UEFI-sheng-16gb.img^)
+        echo %WS_UI_RAM_MENU%
+        echo %WS_UI_RAM_8%
+        echo %WS_UI_RAM_12%
+        echo %WS_UI_RAM_16%
         set "RAM_CHOICE="
-        set /p "RAM_CHOICE=Enter choice [1/2/3] (default 1): "
+        set /p "RAM_CHOICE=%WS_UI_CHOICE_123%"
         call :resolve_ram_choice
         if errorlevel 1 (
             call :maybe_pause
@@ -500,16 +521,16 @@ if "%NON_INTERACTIVE%"=="0" (
     if not defined MODE (
         echo.
         if "%ACTION%"=="update-drivers" (
-            echo Select existing Windows partition layout:
-            echo   1^) Dual-Boot  ^(WINESP + WINSTAGE + WIN11^)
-            echo   2^) Single-Boot ^(rescue + super + userdata^)
+            echo %WS_UI_LAYOUT_EXISTING%
+            echo %WS_UI_LAYOUT_EXISTING_DUAL%
+            echo %WS_UI_LAYOUT_EXISTING_SINGLE%
         ) else (
-            echo Select installation mode:
-            echo   1^) Dual-Boot  ^(Keep HyperOS Android + Windows 11; fresh repartition erases Android userdata^)
-            echo   2^) Single-Boot ^(Full-disk Windows 11 on userdata; ERASES HyperOS Android 'super' ^& 'rescue'^)
+            echo %WS_UI_LAYOUT_NEW%
+            echo %WS_UI_LAYOUT_NEW_DUAL%
+            echo %WS_UI_LAYOUT_NEW_SINGLE%
         )
         set "MODE_CHOICE="
-        set /p "MODE_CHOICE=Enter choice [1/2] (default 1): "
+        set /p "MODE_CHOICE=%WS_UI_CHOICE_12%"
         call :resolve_mode_choice
         if errorlevel 1 (
             call :maybe_pause
@@ -544,7 +565,7 @@ if "%NON_INTERACTIVE%"=="1" goto :after_prompts
 if not "%ACTION%"=="install" goto :prompt_flash_uefi
 if "%MODE%"=="dual" if not defined REPARTITION (
     set "REPART_IN="
-    set /p "REPART_IN=Repartition / shrink userdata for Windows? [Y/n] (default Y): "
+    set /p "REPART_IN=%WS_UI_REPARTITION_PROMPT%"
     call :resolve_repart_choice
     if errorlevel 1 (
         call :maybe_pause
@@ -552,7 +573,7 @@ if "%MODE%"=="dual" if not defined REPARTITION (
     )
 )
 if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" if not defined WIN_GB (
-    set /p "WIN_GB=Enter Windows partition size in GB (min 32, default 64): "
+    set /p "WIN_GB=%WS_UI_WINDOWS_SIZE%"
 )
 if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" (
     set "WS_PROMPT_WIPE=0"
@@ -561,11 +582,11 @@ if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" (
 )
 if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" if "%WS_PROMPT_WIPE%"=="1" (
     echo.
-    echo [WARNING] Fresh Dual-Boot repartition shrinks LUN 0 'userdata' without resizing Android's filesystem.
-    echo           To prevent Android F2FS corruption, shrunk 'userdata' + 'metadata' MUST be erased
-    echo           ^(HyperOS system 'super' is preserved; Android will boot fresh with the new size^).
+    echo %WS_UI_WIPE_WARNING%
+    echo %WS_UI_WIPE_REQUIRED%
+    echo %WS_UI_WIPE_PRESERVES_SYSTEM%
     set "WIPE_IN="
-    set /p "WIPE_IN=Confirm erasing Android userdata + metadata for fresh repartition? [y/N]: "
+    set /p "WIPE_IN=%WS_UI_WIPE_CONFIRM%"
     call :resolve_wipe_choice
     if errorlevel 1 (
         call :maybe_pause
@@ -573,34 +594,34 @@ if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" if "%WS_PROMPT_WIPE%"=="1" (
     )
 )
 if "%MODE%"=="dual" if /i "%REPARTITION%"=="yes" if /i "%WIPE_USERDATA%"=="no" (
-    echo [ABORT] Fresh Dual-Boot repartition cancelled. Device was NOT modified.
-    echo         If Dual-Boot partitions already exist, re-run and choose N for repartition ^(--repartition no^).
+    echo %WS_UI_WIPE_ABORT%
+    echo %WS_UI_WIPE_REUSE%
     call :maybe_pause
     exit /b 1
 )
 if not defined WIN_USER (
-    set /p "WIN_USER=Enter Windows username (default sheng): "
+    set /p "WIN_USER=%WS_UI_WINDOWS_USER%"
 )
 if "%PASS_SPECIFIED%"=="0" if not defined WIN_PASS (
-    set /p "WIN_PASS=Enter Windows password (leave empty for passwordless auto-logon): "
+    set /p "WIN_PASS=%WS_UI_WINDOWS_PASSWORD%"
 )
 :prompt_flash_uefi
 if not defined FLASH_UEFI (
     echo.
     if "%ACTION%"=="update-drivers" (
-        echo Select UEFI update method:
-        echo   1^) Auto in-place update ^(default: WinPE auto-detects Single-Slot Dualboot or legacy UEFI and updates in-place, NEVER overwrites HyperOS^)
-        echo   2^) Install or migrate from legacy 2-slot to Single-Slot Multi-OS Sharky Boot Menu ^(patches HyperOS slot in-place; auto-switches from legacy 2-slot^)
-        echo   3^) Temporary fastboot boot only ^(do not modify any boot partition^)
+        echo %WS_UI_UEFI_UPDATE_MENU%
+        echo %WS_UI_UEFI_UPDATE_AUTO%
+        echo %WS_UI_UEFI_UPDATE_MIGRATE%
+        echo %WS_UI_UEFI_UPDATE_TEMP%
         set "FLASH_UEFI_CHOICE="
-        set /p "FLASH_UEFI_CHOICE=Enter choice [1/2/3] (default 1): "
+        set /p "FLASH_UEFI_CHOICE=%WS_UI_CHOICE_123%"
     ) else (
-        echo Select UEFI boot method:
-        echo   1^) Single-Slot Multi-OS Sharky Boot Menu ^(recommended: patches active HyperOS boot slot in-place, supports Windows/HyperOS/Linux/Fastboot^)
-        echo   2^) Temporary fastboot boot only ^(does not modify boot_a/boot_b^)
-        echo   3^) Legacy 2-slot ^(fresh install only; requires active slot to be Stock HyperOS^)
+        echo %WS_UI_UEFI_BOOT_MENU%
+        echo %WS_UI_UEFI_BOOT_DUAL%
+        echo %WS_UI_UEFI_BOOT_TEMP%
+        echo %WS_UI_UEFI_BOOT_LEGACY%
         set "FLASH_UEFI_CHOICE="
-        set /p "FLASH_UEFI_CHOICE=Enter choice [1/2/3] (default 1): "
+        set /p "FLASH_UEFI_CHOICE=%WS_UI_CHOICE_123%"
     )
     call :resolve_flash_uefi_choice
     if errorlevel 1 (
@@ -807,38 +828,38 @@ set "INDEX_FILE=%WORK_DIR%\effective_wim_index.txt"
 set "LOCALE_FILE=%WORK_DIR%\detected_iso_locale.txt"
 
 echo.
-echo Configuration Summary:
+echo %WS_UI_SUMMARY%
 if "%ACTION%"=="update-drivers" (
-    echo   Action      : update-drivers ^(Update All Drivers + UEFI^)
+    echo   %WS_UI_SUMMARY_ACTION%: update-drivers ^(Update All Drivers + UEFI^)
 ) else (
-    echo   Action      : %ACTION%
+    echo   %WS_UI_SUMMARY_ACTION%: %ACTION%
 )
-if defined UEFI_IMG_OVERRIDE echo   RAM / UEFI  : custom ^("%UEFI_BASENAME%"^)
-if not defined UEFI_IMG_OVERRIDE echo   RAM / UEFI  : %RAM_GB%GB ^("%UEFI_BASENAME%"^)
+if defined UEFI_IMG_OVERRIDE echo   %WS_UI_SUMMARY_RAM%: custom ^("%UEFI_BASENAME%"^)
+if not defined UEFI_IMG_OVERRIDE echo   %WS_UI_SUMMARY_RAM%: %RAM_GB%GB ^("%UEFI_BASENAME%"^)
 if "%FLASH_UEFI%"=="dualboot" (
-    echo   UEFI Flash  : Single-slot Multi-OS Sharky Boot Menu ^(in-place patch of active HyperOS boot slot inside WinPE^)
+    echo   %WS_UI_SUMMARY_BOOT%: Single-slot Multi-OS Sharky Boot Menu ^(in-place patch of active HyperOS boot slot inside WinPE^)
 ) else if "%FLASH_UEFI%"=="auto" (
-    echo   UEFI Flash  : Auto in-place update of existing Single-slot Dualboot or legacy UEFI slot inside WinPE ^(HyperOS untouched^)
+    echo   %WS_UI_SUMMARY_BOOT%: Auto in-place update of existing Single-slot Dualboot or legacy UEFI slot inside WinPE ^(HyperOS untouched^)
 ) else if "%FLASH_UEFI%"=="legacy-slot" (
-    echo   UEFI Flash  : Legacy 2-slot: flash to inactive boot slot ^& switch active ^(keeps Android intact^)
+    echo   %WS_UI_SUMMARY_BOOT%: Legacy 2-slot: flash to inactive boot slot ^& switch active ^(keeps Android intact^)
 ) else (
-    echo   UEFI Flash  : Temporary fastboot boot only
+    echo   %WS_UI_SUMMARY_BOOT%: Temporary fastboot boot only
 )
-echo   Mode        : %MODE%
+echo   %WS_UI_SUMMARY_MODE%: %MODE%
 if "%ACTION%"=="install" goto :summary_install
 echo   Data Safety : Existing Windows partition ^& Android userdata will NOT be formatted
 goto :summary_iso
 :summary_install
-if "%MODE%"=="dual" echo   Repartition : %REPARTITION% ^(Windows = %WIN_GB% GB, ESP = 300 MiB, WipeUserdata = %WIPE_USERDATA%^)
-echo   Username    : "%WIN_USER%"
-if defined WIN_PASS echo   Password    : ********
-if not defined WIN_PASS echo   Password    : ^<empty / auto-logon^>
+if "%MODE%"=="dual" echo   %WS_UI_SUMMARY_REPART%: %REPARTITION% ^(Windows = %WIN_GB% GB, ESP = 300 MiB, WipeUserdata = %WIPE_USERDATA%^)
+echo   %WS_UI_SUMMARY_USER%: "%WIN_USER%"
+if defined WIN_PASS echo   %WS_UI_SUMMARY_PASSWORD%: ********
+if not defined WIN_PASS echo   %WS_UI_SUMMARY_PASSWORD%: ^<empty / auto-logon^>
 if defined WIM_INDEX echo   WIM Index   : %WIM_INDEX% ^(user specified^)
 if not defined WIM_INDEX echo   WIM Index   : ^<auto-detect Pro / IoT Enterprise LTSC from ISO^>
 :summary_iso
 if defined ISO_PATH echo   ISO         : "%ISO_PATH%"
 if not defined ISO_PATH echo   ISO         : ^<none^>
-if "%DRY_RUN%"=="1" echo   Dry-Run     : YES ^(no device flashing^)
+if "%DRY_RUN%"=="1" echo   %WS_UI_SUMMARY_DRY%: YES ^(no device flashing^)
 echo.
 
 REM --- Step 1/5: Extract ISO (WinPE-only for update-drivers, or full edition inspect + split for install) ---
@@ -846,14 +867,14 @@ set "EFFECTIVE_INDEX=3"
 if defined WIM_INDEX set "EFFECTIVE_INDEX=%WIM_INDEX%"
 set "ISO_LOCALE="
 if not defined ISO_PATH (
-    echo [1/5] No ISO supplied ^(dry-run^); cleaning previous payload dir and skipping ISO extraction...
+    echo %WS_UI_INSTALL_NO_ISO%
     if exist "%PAYLOAD_DIR%" rmdir /s /q "%PAYLOAD_DIR%"
     goto :step2_payload
 )
 if "%ACTION%"=="update-drivers" (
-    echo [1/5] Extracting WinPE ^(boot.wim^) from ISO ^(skipping install.wim split^)...
+    echo %WS_UI_UPDATE_EXTRACT%
 ) else (
-    echo [1/5] Extracting ISO, inspecting Windows editions, and splitting install image...
+    echo %WS_UI_INSTALL_EXTRACT%
 )
 set "WS_ACTION=%ACTION%"
 set "WS_ISO_PATH=%ISO_PATH%"
@@ -882,7 +903,7 @@ if "%ACTION%"=="install" echo [OK] Effective WIM index for WinPE: %EFFECTIVE_IND
 
 :step2_payload
 REM --- Step 2/5: Generate WinPE scripts, optional unattend.xml, and driver/firmware/Wi-Fi PM bundle ---
-echo [2/5] Generating WinPE scripts and driver/firmware bundle ^(action=%ACTION%^)...
+echo %WS_UI_WINPE_BUNDLE% ^(action=%ACTION%^)...
 set "GEN_NONINT_ARG="
 if "%NON_INTERACTIVE%"=="1" if "%HAS_PAYLOAD_NONINT%"=="1" set "GEN_NONINT_ARG=--non-interactive"
 set "GEN_USE_IMG=0"
@@ -938,16 +959,16 @@ if "%ACTION%"=="install" if defined ISO_LOCALE if exist "%PAYLOAD_DIR%\unattend.
 )
 
 if not defined ISO_PATH (
-    echo [3/5] No ISO supplied ^(dry-run^); skipping boot.wim injection and winstage.img build.
+    echo %WS_UI_WINPE_NO_ISO%
     echo.
     echo [DRY-RUN] Payload ready at: "%PAYLOAD_DIR%"
-    echo [DRY-RUN] Skipping device flashing.
+    echo %WS_UI_DRY_SKIP_FLASH%
     call :maybe_pause
     exit /b 0
 )
 
 REM --- Step 3/5: Inject WinPE automation into boot.wim ---
-echo [3/5] Injecting WinPE automation into sources\boot.wim...
+echo %WS_UI_WINPE_INJECT%
 set "WS_WIM_MNT=%WIM_MNT%"
 set "WS_REPO_ROOT=%REPO_ROOT%"
 set "WS_FLASH_UEFI=%FLASH_UEFI%"
@@ -979,13 +1000,13 @@ if "%DRY_RUN%"=="1" (
     echo.
     echo [DRY-RUN] Payload ready at: "%PAYLOAD_DIR%"
     echo [DRY-RUN] Staging image ready at: "%STAGE_IMG%"
-    echo [DRY-RUN] Skipping device flashing.
+    echo %WS_UI_DRY_SKIP_FLASH%
     call :maybe_pause
     exit /b 0
 )
 
 REM --- Step 5/5: Strict Fastboot device safety checks, repartition, stage flash, optional slot UEFI flash, and boot ---
-echo [5/5] Waiting for a SINGLE Xiaomi Pad 6S Pro ^(sheng^) in ABL Fastboot mode...
+echo %WS_UI_FASTBOOT_WAIT%
 set "SERIAL="
 call :wait_and_verify_fastboot
 if not "%ERRORLEVEL%"=="0" goto :fail
@@ -1071,13 +1092,13 @@ if not "%ERRORLEVEL%"=="0" (
 )
 echo.
 if "%ACTION%"=="update-drivers" (
-    echo [OK] WinPE Driver + UEFI Updater launched! Drivers, UMDs, firmware, Wi-Fi PM, and UEFI will update automatically.
+    echo %WS_UI_WINPE_UPDATE_LAUNCHED%
 ) else (
-    echo [OK] WinPE installer launched! Windows 11 26H2 ARM64 will install automatically.
+    echo %WS_UI_WINPE_LAUNCHED%
 )
 if "%FLASH_UEFI%"=="dualboot" (
-    echo      WinPE will patch your active HyperOS boot slot in-place for Single-Slot Multi-OS Sharky Boot Menu.
-    echo      Every reboot ^(from Windows OR HyperOS^) will enter Sharky Boot Menu automatically!
+    echo %WS_UI_WINPE_BOOT_PATCH%
+    echo %WS_UI_WINPE_REBOOT_MENU%
 ) else if "%FLASH_UEFI%"=="auto" (
     echo      WinPE will automatically update your existing Single-Slot Dualboot or legacy UEFI slot in-place ^(HyperOS untouched^).
 ) else if "%FLASH_UEFI%"=="legacy-slot" (
@@ -1247,7 +1268,7 @@ if "%NON_INTERACTIVE%"=="0" pause
 exit /b 0
 
 :step5a_repart_dual
-echo [5a/5] Updating LUN 0 Dual-Boot GPT via native Fastboot ^(HyperOS 1/2/3/4 compatible^)...
+echo %WS_UI_FASTBOOT_STOCK%
 echo        Protected partitions 1..28 ^(xbl/abl/persist/modemst/super^) will NEVER be touched.
 call :preflight_fresh_repart
 if not "%ERRORLEVEL%"=="0" exit /b 1
@@ -1326,6 +1347,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "if (([Securi
 exit /b %ERRORLEVEL%
 
 :elevate_uac
+if defined WS_UI_LANGUAGE set "WS_ELEV_EXTRA=%WS_ELEV_EXTRA% --language %WS_UI_LANGUAGE%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $q = [char]34; $inner = $q + $env:BAT_SELF + $q + ' --ws-elevated --ws-cwd ' + $q + $env:BAT_ORIG_CWD + $q; if ($env:WS_ELEV_EXTRA) { $inner = $inner + ' ' + $env:WS_ELEV_EXTRA }; if ($env:BAT_RAW_ARGS) { $inner = $inner + ' ' + $env:BAT_RAW_ARGS }; $argLine = '/c ' + $q + $inner + $q; $p = Start-Process -FilePath 'cmd.exe' -ArgumentList $argLine -Verb RunAs -Wait -PassThru; if ($p.ExitCode -ne 0) { exit 1 } else { exit 0 } } catch { Write-Host '[ERROR] UAC elevation failed or was cancelled.'; exit 1 }"
 if not "%ERRORLEVEL%"=="0" exit /b 1
 exit /b 0
@@ -1425,7 +1447,7 @@ echo         Tip: Keep this install.bat inside "SharkyWoA-sheng\installer\", or 
 if "%NON_INTERACTIVE%"=="1" exit /b 1
 echo.
 set "MANUAL_REL="
-set /p "MANUAL_REL=Or paste/drag the extracted Xiaomi Pad 6S Pro folder path now: "
+set /p "MANUAL_REL=%WS_UI_MANUAL_RELEASE%"
 if not defined MANUAL_REL exit /b 1
 set "MANUAL_REL=%MANUAL_REL:"=%"
 call :find_release_via_py "%MANUAL_REL%"
@@ -1663,14 +1685,14 @@ if "%NON_INTERACTIVE%"=="1" (
     exit /b 1
 )
 echo.
-echo [WARNING] Single-Boot mode ^(action=%ACTION%^) will ERASE 'super' and 'rescue'!
-echo           Stock Android and Single-Boot Windows share the exact same 29-partition GPT,
-echo           so Fastboot CANNOT verify whether Windows is already installed on this tablet.
-echo           If this tablet is running Stock Android, continuing WILL DESTROY HyperOS!
+echo %WS_UI_SINGLE_WARNING% ^(action=%ACTION%^) %WS_UI_SINGLE_ERASE%
+echo %WS_UI_SINGLE_29_PARTITIONS%
+echo %WS_UI_SINGLE_CANNOT_VERIFY%
+echo %WS_UI_SINGLE_ERASE_HYPEROS%
 set "SB_CONFIRM="
-set /p "SB_CONFIRM=Type ERASE-SUPER to confirm Single-Boot mode and erase 'super' + 'rescue': "
+set /p "SB_CONFIRM=%WS_UI_SINGLE_CONFIRM%"
 if not "%SB_CONFIRM%"=="ERASE-SUPER" (
-    echo [ABORT] Single-Boot confirmation failed. Device was NOT modified.
+    echo %WS_UI_SINGLE_ABORT%
     exit /b 1
 )
 exit /b 0
@@ -1706,9 +1728,9 @@ echo           and assume active 'boot_%LEGACY_CUR_SLOT%' currently contains Sto
 echo           Fastboot CANNOT inspect boot_a/boot_b; if UEFI is already active on 'boot_%LEGACY_CUR_SLOT%',
 echo           this WILL OVERWRITE HyperOS on 'boot_%LEGACY_OTHER_SLOT%'! ^(Prefer '--flash-uefi dualboot'.^)
 set "LEG_CONFIRM="
-set /p "LEG_CONFIRM=Type FLASH-INACTIVE to confirm active 'boot_%LEGACY_CUR_SLOT%' is Stock HyperOS and continue: "
+set /p "LEG_CONFIRM=%WS_UI_LEGACY_CONFIRM_START%%LEGACY_CUR_SLOT%%WS_UI_LEGACY_CONFIRM_END%"
 if not "%LEG_CONFIRM%"=="FLASH-INACTIVE" (
-    echo [ABORT] Legacy-slot confirmation failed. Device was NOT modified.
+    echo %WS_UI_LEGACY_ABORT%
     exit /b 1
 )
 exit /b 0
@@ -1793,10 +1815,10 @@ exit /b 0
 set "HANDOFF_DONE=0"
 set "HANDOFF_RC=0"
 echo [INFO] Detected that you are running directly ON the ARM64 Xiaomi Pad 6S Pro tablet!
-echo        You do NOT need a PC, Python, USB cable, or Fastboot to update drivers/tools/UEFI.
+echo %WS_UI_TABLET_HANDOFF_PC%
 echo.
 set "TABLET_HANDOFF="
-set /p "TABLET_HANDOFF=Run Direct On-Tablet Updater (Update-OnTablet.bat) now? [Y/n]: "
+set /p "TABLET_HANDOFF=%WS_UI_TABLET_HANDOFF_PROMPT%"
 if /i "%TABLET_HANDOFF%"=="n" (
     echo.
     exit /b 0
@@ -1853,6 +1875,142 @@ if not "%ERRORLEVEL%"=="0" exit /b 1
 exit /b 0
 
 goto :eof
+:prepare_ui
+call :load_english_ui
+if /i "%WS_UI_LANGUAGE%"=="en" exit /b 0
+if "%NON_INTERACTIVE%"=="1" if not defined WS_UI_LANGUAGE exit /b 0
+if not exist "%SCRIPT_DIR%install.zh-CN.cmd" (
+    if /i "%WS_UI_LANGUAGE%"=="zh-CN" echo [WARN] install.zh-CN.cmd is missing. Using English.
+    set "WS_UI_LANGUAGE=en"
+    exit /b 0
+)
+
+REM Load the UTF-8 language file without changing the ASCII encoding of this script.
+for /f "tokens=2 delims=:" %%C in ('chcp') do for %%P in (%%C) do set "WS_UI_CODE_PAGE=%%P"
+if not defined WS_UI_CODE_PAGE goto :ui_fallback
+chcp 65001 >nul
+if errorlevel 1 goto :ui_fallback
+pushd "%SCRIPT_DIR%"
+if errorlevel 1 goto :ui_fallback
+call .\install.zh-CN.cmd
+set "WS_UI_LOAD_RC=%ERRORLEVEL%"
+popd
+if not "%WS_UI_LOAD_RC%"=="0" goto :ui_fallback
+
+if not defined WS_UI_LANGUAGE call :choose_ui_language
+if /i "%WS_UI_LANGUAGE%"=="zh-CN" exit /b 0
+call :restore_ui_code_page
+goto :load_english_ui
+
+:choose_ui_language
+echo %WS_UI_LANGUAGE_MENU%
+echo   1. %WS_UI_CHINESE_NAME%
+echo   2. English
+choice /c 12 /n /m "%WS_UI_LANGUAGE_PROMPT%"
+set "WS_UI_CHOICE_RC=%ERRORLEVEL%"
+set "WS_UI_LANGUAGE=en"
+if "%WS_UI_CHOICE_RC%"=="1" set "WS_UI_LANGUAGE=zh-CN"
+echo.
+exit /b 0
+
+:ui_fallback
+call :restore_ui_code_page
+echo [WARN] Could not load the Chinese installer language. Using English.
+set "WS_UI_LANGUAGE=en"
+goto :load_english_ui
+
+:restore_ui_code_page
+if defined WS_UI_CODE_PAGE chcp %WS_UI_CODE_PAGE% >nul
+set "WS_UI_CODE_PAGE="
+exit /b 0
+
+:load_english_ui
+set "WS_UI_WINDOW_TITLE=WinSheng One-Click Windows 11 26H2 ARM64 Installer (Xiaomi Pad 6S Pro)"
+set "WS_UI_BANNER=  WinSheng One-Click Windows 11 26H2 ARM64 Installer ^(Xiaomi Pad 6S Pro^)"
+set "WS_UI_HOST_EDITION=  Windows Host Edition ^(Synced with install.sh^)"
+set "WS_UI_PYTHON_REQUIRED=[ERROR] Python 3.9+ is required to generate WinSheng payload and GPT images."
+set "WS_UI_PYTHON_DOWNLOAD=        Install Python 3 from https://www.python.org/downloads/ and re-run."
+set "WS_UI_ACTION_MENU=Select operation:"
+set "WS_UI_ACTION_INSTALL=  1^) Fresh Install            ^(Install Windows 11 26H2 ARM64 + all signed SM8550 drivers ^& UMDs^)"
+set "WS_UI_ACTION_UPDATE=  2^) Update All Drivers + UEFI ^(Keep existing Windows 11 ^& personal data, update drivers/UMDs/firmware + in-place UEFI^)"
+set "WS_UI_ACTION_RESTORE=  3^) Restore Stock Android    ^(Remove Dual-Boot Windows partitions ^& restore full-disk Android userdata; no ISO/UAC needed^)"
+set "WS_UI_CHOICE_123=Enter choice [1/2/3] (default 1): "
+set "WS_UI_CHOICE_12=Enter choice [1/2] (default 1): "
+set "WS_UI_UAC_REQUEST=[INFO] Requesting Administrator privileges ^(UAC^) for Windows Mount-DiskImage / DISM..."
+set "WS_UI_ISO_SOURCE=Select Windows 11 ARM64 ISO source:"
+set "WS_UI_ISO_DOWNLOAD=  1^) Auto-download official en-US Windows 11 ARM64 ISO from Microsoft CDN ^(~6.80 GiB, resumable^)"
+set "WS_UI_ISO_LOCAL=  2^) Use an existing local ISO file"
+set "WS_UI_RAM_MENU=Select tablet RAM variant ^(UEFI Memory Map^):"
+set "WS_UI_RAM_8=  1^) 8GB RAM  ^(UEFI-sheng.img^)"
+set "WS_UI_RAM_12=  2^) 12GB RAM ^(UEFI-sheng-12gb.img^)"
+set "WS_UI_RAM_16=  3^) 16GB RAM ^(UEFI-sheng-16gb.img^)"
+set "WS_UI_LAYOUT_EXISTING=Select existing Windows partition layout:"
+set "WS_UI_LAYOUT_EXISTING_DUAL=  1^) Dual-Boot  ^(WINESP + WINSTAGE + WIN11^)"
+set "WS_UI_LAYOUT_EXISTING_SINGLE=  2^) Single-Boot ^(rescue + super + userdata^)"
+set "WS_UI_LAYOUT_NEW=Select installation mode:"
+set "WS_UI_LAYOUT_NEW_DUAL=  1^) Dual-Boot  ^(Keep HyperOS Android + Windows 11; fresh repartition erases Android userdata^)"
+set "WS_UI_LAYOUT_NEW_SINGLE=  2^) Single-Boot ^(Full-disk Windows 11 on userdata; ERASES HyperOS Android 'super' ^& 'rescue'^)"
+set "WS_UI_REPARTITION_PROMPT=Repartition / shrink userdata for Windows? [Y/n] (default Y): "
+set "WS_UI_WINDOWS_SIZE=Enter Windows partition size in GB (min 32, default 64): "
+set "WS_UI_WIPE_WARNING=[WARNING] Fresh Dual-Boot repartition shrinks LUN 0 'userdata' without resizing Android's filesystem."
+set "WS_UI_WIPE_REQUIRED=          To prevent Android F2FS corruption, shrunk 'userdata' + 'metadata' MUST be erased"
+set "WS_UI_WIPE_PRESERVES_SYSTEM=          ^(HyperOS system 'super' is preserved; Android will boot fresh with the new size^)."
+set "WS_UI_WIPE_CONFIRM=Confirm erasing Android userdata + metadata for fresh repartition? [y/N]: "
+set "WS_UI_WIPE_ABORT=[ABORT] Fresh Dual-Boot repartition cancelled. Device was NOT modified."
+set "WS_UI_WIPE_REUSE=        If Dual-Boot partitions already exist, re-run and choose N for repartition ^(--repartition no^)."
+set "WS_UI_WINDOWS_USER=Enter Windows username (default sheng): "
+set "WS_UI_WINDOWS_PASSWORD=Enter Windows password (leave empty for passwordless auto-logon): "
+set "WS_UI_UEFI_UPDATE_MENU=Select UEFI update method:"
+set "WS_UI_UEFI_UPDATE_AUTO=  1^) Auto in-place update ^(default: WinPE auto-detects Single-Slot Dualboot or legacy UEFI and updates in-place, NEVER overwrites HyperOS^)"
+set "WS_UI_UEFI_UPDATE_MIGRATE=  2^) Install or migrate from legacy 2-slot to Single-Slot Multi-OS Sharky Boot Menu ^(patches HyperOS slot in-place; auto-switches from legacy 2-slot^)"
+set "WS_UI_UEFI_UPDATE_TEMP=  3^) Temporary fastboot boot only ^(do not modify any boot partition^)"
+set "WS_UI_UEFI_BOOT_MENU=Select UEFI boot method:"
+set "WS_UI_UEFI_BOOT_DUAL=  1^) Single-Slot Multi-OS Sharky Boot Menu ^(recommended: patches active HyperOS boot slot in-place, supports Windows/HyperOS/Linux/Fastboot^)"
+set "WS_UI_UEFI_BOOT_TEMP=  2^) Temporary fastboot boot only ^(does not modify boot_a/boot_b^)"
+set "WS_UI_UEFI_BOOT_LEGACY=  3^) Legacy 2-slot ^(fresh install only; requires active slot to be Stock HyperOS^)"
+set "WS_UI_SUMMARY=Configuration Summary:"
+set "WS_UI_FASTBOOT_WAIT=[5/5] Waiting for a SINGLE Xiaomi Pad 6S Pro ^(sheng^) in ABL Fastboot mode..."
+set "WS_UI_WINPE_LAUNCHED=[OK] WinPE installer launched! Windows 11 26H2 ARM64 will install automatically."
+set "WS_UI_WINPE_UPDATE_LAUNCHED=[OK] WinPE Driver + UEFI Updater launched! Drivers, UMDs, firmware, Wi-Fi PM, and UEFI will update automatically."
+set "WS_UI_WINPE_BOOT_PATCH=     WinPE will patch your active HyperOS boot slot in-place for Single-Slot Multi-OS Sharky Boot Menu."
+set "WS_UI_WINPE_REBOOT_MENU=     Every reboot ^(from Windows OR HyperOS^) will enter Sharky Boot Menu automatically!"
+set "WS_UI_MANUAL_RELEASE=Or paste/drag the extracted Xiaomi Pad 6S Pro folder path now: "
+set "WS_UI_SINGLE_29_PARTITIONS=          Stock Android and Single-Boot Windows share the exact same 29-partition GPT,"
+set "WS_UI_SINGLE_CANNOT_VERIFY=          so Fastboot CANNOT verify whether Windows is already installed on this tablet."
+set "WS_UI_SINGLE_ERASE_HYPEROS=          If this tablet is running Stock Android, continuing WILL DESTROY HyperOS!"
+set "WS_UI_SINGLE_CONFIRM=Type ERASE-SUPER to confirm Single-Boot mode and erase 'super' + 'rescue': "
+set "WS_UI_SINGLE_ABORT=[ABORT] Single-Boot confirmation failed. Device was NOT modified."
+set "WS_UI_LEGACY_ABORT=[ABORT] Legacy-slot confirmation failed. Device was NOT modified."
+set "WS_UI_TABLET_HANDOFF_PC=       You do NOT need a PC, Python, USB cable, or Fastboot to update drivers/tools/UEFI."
+set "WS_UI_TABLET_HANDOFF_PROMPT=Run Direct On-Tablet Updater (Update-OnTablet.bat) now? [Y/n]: "
+set "WS_UI_PY_ISO_FOUND=Found local ISO file(s):"
+set "WS_UI_PY_ISO_NUMBER=Enter number [1-{count}] or full ISO path (default 1): "
+set "WS_UI_PY_ISO_FULL_PATH=Enter full path to local Windows 11 ARM64 ISO: "
+set "WS_UI_PY_ISO_EDITIONS=[INFO] Available Windows editions in ISO:"
+set "WS_UI_PY_ISO_EDITION=Select Windows edition index [default {index} = {name}]: "
+set "WS_UI_UAC_REQUIRED=[ERROR] Administrator privileges are still unavailable after UAC elevation."
+set "WS_UI_INSTALL_NO_ISO=[1/5] No ISO supplied ^(dry-run^); cleaning previous payload dir and skipping ISO extraction..."
+set "WS_UI_INSTALL_EXTRACT=[1/5] Extracting ISO, inspecting Windows editions, and splitting install image..."
+set "WS_UI_UPDATE_EXTRACT=[1/5] Extracting WinPE ^(boot.wim^) from ISO ^(skipping install.wim split^)..."
+set "WS_UI_WINPE_BUNDLE=[2/5] Generating WinPE scripts and driver/firmware bundle"
+set "WS_UI_WINPE_NO_ISO=[3/5] No ISO supplied ^(dry-run^); skipping boot.wim injection and winstage.img build."
+set "WS_UI_WINPE_INJECT=[3/5] Injecting WinPE automation into sources\boot.wim..."
+set "WS_UI_DRY_SKIP_FLASH=[DRY-RUN] Skipping device flashing."
+set "WS_UI_FASTBOOT_STOCK=[5a/5] Updating LUN 0 Dual-Boot GPT via native Fastboot ^(HyperOS 1/2/3/4 compatible^)..."
+set "WS_UI_SINGLE_WARNING=[WARNING] Single-Boot mode"
+set "WS_UI_SINGLE_ERASE=will ERASE 'super' and 'rescue'!"
+set "WS_UI_LEGACY_CONFIRM_START=Type FLASH-INACTIVE to confirm active 'boot_"
+set "WS_UI_LEGACY_CONFIRM_END=' is Stock HyperOS and continue: "
+set "WS_UI_SUMMARY_ACTION=Action      "
+set "WS_UI_SUMMARY_RAM=RAM / UEFI  "
+set "WS_UI_SUMMARY_BOOT=UEFI Flash  "
+set "WS_UI_SUMMARY_MODE=Mode        "
+set "WS_UI_SUMMARY_REPART=Repartition "
+set "WS_UI_SUMMARY_USER=Username    "
+set "WS_UI_SUMMARY_PASSWORD=Password    "
+set "WS_UI_SUMMARY_DRY=Dry-Run     "
+exit /b 0
+
 #===WINSHENG_HOST_HELPER_PY===
 from __future__ import annotations
 
@@ -2076,7 +2234,7 @@ def cmd_pick_iso() -> int:
     found.sort(key=lambda p: (p.name.lower(), str(p).lower()))
     if found:
         print("", flush=True)
-        print("Found local ISO file(s):", flush=True)
+        print(os.environ["WS_UI_PY_ISO_FOUND"], flush=True)
         for idx, f in enumerate(found, 1):
             try:
                 sz_gib = f.stat().st_size / (1024 ** 3)
@@ -2084,7 +2242,7 @@ def cmd_pick_iso() -> int:
             except OSError:
                 sz_txt = "?"
             print(f"  {idx}) {f.name} ({sz_txt}) [{f}]", flush=True)
-        ans = input(f"Enter number [1-{len(found)}] or full ISO path (default 1): ").strip()
+        ans = input(os.environ["WS_UI_PY_ISO_NUMBER"].format(count=len(found))).strip()
         if not ans:
             chosen = str(found[0])
         elif ans.isdigit() and 1 <= int(ans) <= len(found):
@@ -2093,7 +2251,7 @@ def cmd_pick_iso() -> int:
             chosen = ans.strip().strip('"')
         print(f"[OK] Selected local ISO: {chosen}", flush=True)
     else:
-        chosen = input("Enter full path to local Windows 11 ARM64 ISO: ").strip().strip('"')
+        chosen = input(os.environ["WS_UI_PY_ISO_FULL_PATH"]).strip().strip('"')
 
     _write_cmd_out(out_file, chosen)
     return 0
@@ -2102,7 +2260,7 @@ def cmd_pick_iso() -> int:
 def _select_edition(editions: list[dict], req_idx_str: str, non_interactive: bool) -> dict:
     if not editions:
         raise RuntimeError("No Windows images found inside install WIM/ESD!")
-    print("[INFO] Available Windows editions in ISO:", flush=True)
+    print(os.environ["WS_UI_PY_ISO_EDITIONS"], flush=True)
     for ed in editions:
         sku = f" [SKU={ed['flags']}]" if ed.get("flags") else ""
         print(f"  Index {ed['index']}: {ed['name']}{sku}", flush=True)
@@ -2151,7 +2309,8 @@ def _select_edition(editions: list[dict], req_idx_str: str, non_interactive: boo
         print(f"[OK] Auto-selected Index {default_ed['index']} ({default_ed['name']}).", flush=True)
         return default_ed
 
-    ans = input(f"Select Windows edition index [default {default_ed['index']} = {default_ed['name']}]: ").strip()
+    prompt = os.environ["WS_UI_PY_ISO_EDITION"].format(index=default_ed["index"], name=default_ed["name"])
+    ans = input(prompt).strip()
     if not ans:
         return default_ed
     if ans.isdigit() and int(ans) in by_idx:

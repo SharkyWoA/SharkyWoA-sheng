@@ -12,7 +12,7 @@
 - **平板内更新**：解压 Release 压缩包，以管理员身份运行 `Update-OnTablet.bat`。
 - **全新安装 / 恢复安卓单系统**（双系统、单系统、恢复安卓）：
   - macOS / Linux：`./installer/install.sh`
-  - Windows：`installer\install.bat`
+  - Windows：运行 `installer\install.bat`，再选择简体中文或英文。
 
 ## 克隆仓库
 
